@@ -72,6 +72,8 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
     return {
       startOnLoad: false,
       theme: currentMermaidTheme,
+      look: 'classic' as const,
+      layout: 'dagre',
       securityLevel: 'loose' as const,
       flowchart: {
         useMaxWidth: false,
@@ -80,7 +82,8 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
         nodeSpacing: 50,
         rankSpacing: 50,
         padding: 15,
-        defaultRenderer: 'dagre-wrapper' as const,
+        wrappingWidth: 200,
+        minNodeWidth: 0,
       },
       sequence: {
         diagramMarginX: 50,
