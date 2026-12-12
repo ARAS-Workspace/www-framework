@@ -64,7 +64,7 @@ async function resolveCoordinates(input, output) {
 
   try {
     const { buildRouteMap } = await import(
-      pathToFileURL(path.join(wwwRoot, 'scripts/lib/route-sources.js')).href
+      pathToFileURL(path.join(wwwRoot, 'tools/scripts/lib/route-sources.js')).href
     );
     // emrearas.com route-sources signature: (routerPath, srcRoot) — resolves both
     // `@pages` and `@shared` aliases against src/.
