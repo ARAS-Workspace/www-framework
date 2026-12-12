@@ -19,7 +19,7 @@
  * There is no router entry to add, no wrapper component to write, and no
  * `draft` flag — git already tracks what exists.
  *
- * `scripts/lib/route-sources.js` walks the same directory on the build side to
+ * `tools/scripts/lib/route-sources.js` walks the same directory on the build side to
  * expand `/blog/:slug` into concrete prerendered routes. The two must agree on
  * the layout; this file and that one are the only places that encode it.
  */

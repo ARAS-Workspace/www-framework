@@ -82,7 +82,7 @@ export interface BlogPostMeta extends BlogPostFile {
 /**
  * Root-relative cover URL for a post. Every post gets a generated card at a
  * fixed, unhashed path under `public/assets/blog/` (a build artifact — see
- * scripts/generate-covers.js), so there is always an image and nothing to
+ * tools/scripts/generate-covers.js), so there is always an image and nothing to
  * configure per post. Both the SEO meta tags and the BlogPosting schema resolve
  * the cover through here so they never diverge.
  */
