@@ -1,7 +1,6 @@
 {
   "name": "emrearascom-www-scripts",
   "private": true,
-  "version": "1.0.0",
   "type": "module",
   "description": "Build-time scripts for emrearas.com: routes, covers, icons, prerender and llms",
   "author": "Rıza Emre ARAS <r.emrearas@proton.me>",
