@@ -162,7 +162,16 @@ async function prerenderRoute(page, route, locale, theme, config) {
 
     // The snapshot already names the page's own assets: Vite's runtime adds a
     // modulepreload link for every chunk the route imports and a stylesheet
-    // link for its CSS, so no hints are added here.
+    // link for its CSS, so no hints are added here. The links are written by
+    // path: Vite 8 sets them as full URLs, and a render runs under the
+    // production host name, which every other address would then load from.
+    await page.evaluate(() => {
+      for (const link of document.querySelectorAll('link[rel="modulepreload"], link[rel="stylesheet"]')) {
+        if (!link.getAttribute('href')) continue;
+        const url = new URL(link.href);
+        if (url.origin === window.location.origin) link.setAttribute('href', url.pathname + url.search);
+      }
+    });
     const html = await page.content();
 
     if (html.length < 1000) {
