@@ -22,8 +22,6 @@ export interface BlogStrings {
   pageSubtitle: string;
   readMore: string;
   empty: string;
-  notFoundTitle: string;
-  notFound: string;
   backToBlog: string;
   prevPage: string;
   nextPage: string;
@@ -37,8 +35,6 @@ export const blogStrings: Record<Locale, BlogStrings> = {
     pageSubtitle: 'Kişisel Yazılarım',
     readMore: 'Devamını Oku',
     empty: 'Henüz yayımlanmış bir yazı yok. Yakında burada olacak.',
-    notFoundTitle: 'Yazı Bulunamadı',
-    notFound: 'Bu yazı bulunamadı. Kaldırılmış ya da adresi değişmiş olabilir.',
     backToBlog: 'Tüm Yazılar',
     prevPage: 'Önceki',
     nextPage: 'Sonraki',
@@ -49,8 +45,6 @@ export const blogStrings: Record<Locale, BlogStrings> = {
     pageSubtitle: 'My Personal Writing',
     readMore: 'Read More',
     empty: 'No posts published yet. Check back soon.',
-    notFoundTitle: 'Post Not Found',
-    notFound: 'That post could not be found. It may have been removed or renamed.',
     backToBlog: 'All Posts',
     prevPage: 'Previous',
     nextPage: 'Next',

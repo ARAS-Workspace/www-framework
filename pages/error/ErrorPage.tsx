@@ -10,7 +10,7 @@ const ErrorPage: React.FC = () => {
   if (isRouteErrorResponse(error)) {
     switch (error.status) {
       case 404:
-        return <NotFoundPage />;
+        return <NotFoundPage standalone />;
       case 503:
         return <ServerErrorPage />;
       default:

@@ -46,6 +46,15 @@
   padding: spacing.$spacing-05;
 }
 
+// The same content inside the layout: header and footer stay on screen, so
+// the page centres its content without the full height of the viewport.
+.error-page-section {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-block: spacing.$spacing-09 spacing.$spacing-10;
+}
+
 .error-page-content {
   max-width: 42rem;
   text-align: center;

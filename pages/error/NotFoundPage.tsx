@@ -7,13 +7,26 @@ import { translate } from '@shared/translations';
 import SEO from '@shared/components/content/SEO';
 import './styles/common.scss';
 
-const NotFoundPage: React.FC = () => {
+interface NotFoundPageProps {
+  /**
+   * Set where the page stands without the layout around it (the router's
+   * error element): it then takes the full height of the viewport itself.
+   */
+  standalone?: boolean;
+}
+
+/**
+ * The one page for an address that names no page, and for a post that does
+ * not exist. The router's catch-all route and the post page draw it inside
+ * the layout.
+ */
+const NotFoundPage: React.FC<NotFoundPageProps> = ({ standalone = false }) => {
   const navigate = useNavigate();
   const { locale } = useLocale();
   const t = translate(locale);
 
   return (
-    <div className="error-page-container">
+    <div className={standalone ? 'error-page-container' : 'error-page-section'}>
       <SEO title={t.errorPages.notFound.title} description={t.errorPages.notFound.description} noIndex />
       <div className="error-page-content">
         <div className="error-icon-wrapper">
