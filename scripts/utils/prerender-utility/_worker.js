@@ -5,25 +5,32 @@ const LOCALES = __LOCALES__;
 const DEFAULT_LOCALE = __DEFAULT_LOCALE__;
 const THEMES = __THEMES__;
 const DEFAULT_THEME = __DEFAULT_THEME__;
+const ROUTES = __ROUTES__;
+const NOT_FOUND_ROUTE = __NOT_FOUND_ROUTE__;
 
 // ─────────────────────────────────────────────────────────────────────────────
-// emrearas.com edge worker. Every request flows through six stages, in order:
+// emrearas.com edge worker. Every request flows through seven stages, in order:
 //
 //   0. negotiation           locale (query → cookie → default), theme (cookie)
 //   1. llms endpoints        <route>/llms.txt, /llms-full.txt → negotiated markdown
-//   2. static files          any dotted path; /assets/* misses become real 404s
-//   3. markdown negotiation  Accept: text/markdown → this page's llms text
-//   4. the document          index[.theme][.locale].html fallback chain
-//   5. SPA fallback          unknown paths get the shell; the app renders its 404
+//   2. the route             is the path one of the site's own pages?
+//   3. static files          any other dotted path; a miss is a real 404
+//   4. markdown negotiation  Accept: text/markdown → this page's llms text
+//   5. the document          index[.theme][.locale].html fallback chain
+//   6. not found             every other path: 404, the app's not-found document
 //
-// The order is correctness, not style: llms paths end in `.txt`, so stage 2
+// The order is correctness, not style: llms paths end in `.txt`, so stage 3
 // would swallow them if it ran first.
 //
-// Two response philosophies meet here, deliberately. Where the consumer is a
-// machine (stages 1 and 2) the protocol speaks: a miss is a genuine 404,
-// because agents read status codes, not rendered pages. Where the consumer is
-// a person (stage 5) the application speaks: the server answers "the app
-// exists" and the content layer renders the not-found page, navigation intact.
+// The worker knows the site's pages. The build bakes the list of prerendered
+// routes in (ROUTES, next to the locales and themes), so a path either names a
+// page or it does not. Pages answers a file it cannot find with the home
+// document and a 200; no stage reads that answer as a hit.
+//
+// A miss is a 404 for everyone. A machine gets the protocol's plain answer,
+// because agents read status codes, not rendered pages. A person gets the
+// application's own not-found document, prerendered in every locale and theme
+// like any page, under the status that tells the truth about the address.
 //
 // This contract is executable: tools/scripts/test-worker.js asserts it stage by
 // stage against the built dist/ running under `wrangler pages dev`.
@@ -85,6 +92,98 @@ function detectTheme(request) {
   return DEFAULT_THEME;
 }
 
+// ── The route ────────────────────────────────────────────────────────────────
+
+/**
+ * Match a path against the routes the build prerendered. A trailing slash is
+ * the same page. A path that differs from a route only in letter case, or that
+ * names a page by its file (`/index.html`, `/privacy/index.html`,
+ * `/privacy.html`), is not a page of its own: it redirects to the route, the
+ * way the client router and a static host read such an address.
+ * @param {string} pathname
+ * @returns {{ route: string } | { redirect: string } | null} null when no page stands behind the path
+ */
+function resolveRoute(pathname) {
+  const trimmed = pathname.replace(/\/+$/, '') || '/';
+  if (ROUTES.includes(trimmed)) return { route: trimmed };
+
+  const named = (trimmed.replace(/\/index\.html$/i, '').replace(/\.html$/i, '') || '/').toLowerCase();
+  const match = ROUTES.find((route) => route.toLowerCase() === named);
+  return match ? { redirect: match } : null;
+}
+
+/**
+ * The files one page may be served from, most specific first:
+ * index[.theme][.locale].html. Each candidate carries the locale its file
+ * actually holds, so Content-Language reports what was served.
+ * @param {string} route
+ * @param {string} locale
+ * @param {string} theme
+ * @returns {Array<{ path: string, serves: string }>}
+ */
+function documentCandidates(route, locale, theme) {
+  const basePath = route === '/' ? '/index' : `${route}/index`;
+  const themeSuffix = theme === DEFAULT_THEME ? '' : `.${theme}`;
+  const localeSuffix = locale === DEFAULT_LOCALE ? '' : `.${locale}`;
+  return [
+    { path: `${basePath}${themeSuffix}${localeSuffix}.html`, serves: locale },
+    { path: `${basePath}${localeSuffix}.html`, serves: locale },
+    { path: `${basePath}${themeSuffix}.html`, serves: DEFAULT_LOCALE },
+    { path: `${basePath}.html`, serves: DEFAULT_LOCALE },
+  ];
+}
+
+// ── Misses ───────────────────────────────────────────────────────────────────
+
+/**
+ * The protocol's answer to a miss: plain text, never stored. `no-store`
+ * because a miss must not be remembered — the file or the page may exist one
+ * deploy later.
+ * @returns {Response}
+ */
+function plainNotFound() {
+  return new Response('Not Found\n', {
+    status: 404,
+    headers: {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+/**
+ * The answer for a path no page and no file stands behind. A client that asked
+ * for markdown is a machine and gets the plain answer. Everyone else gets the
+ * application's not-found document in the negotiated locale and theme — the
+ * page the client router draws for this address — so the status and the page
+ * agree.
+ * @param {{ ASSETS: { fetch: (input: string) => Promise<Response> } }} env
+ * @param {URL} url
+ * @param {Request} request
+ * @param {string} locale
+ * @param {string} theme
+ * @returns {Promise<Response>}
+ */
+async function notFound(env, url, request, locale, theme) {
+  if ((request.headers.get('accept') || '').includes('text/markdown')) return plainNotFound();
+
+  for (const candidate of documentCandidates(NOT_FOUND_ROUTE, locale, theme)) {
+    try {
+      const response = await env.ASSETS.fetch(new URL(candidate.path, url.origin).toString());
+      if (response.status === 200) {
+        const headers = new Headers(response.headers);
+        headers.set('Content-Language', candidate.serves);
+        headers.set('Vary', 'Accept, Cookie');
+        headers.set('Cache-Control', 'no-store');
+        return new Response(response.body, { status: 404, headers });
+      }
+    } catch {
+      // try next
+    }
+  }
+  return plainNotFound();
+}
+
 // ── Markdown lookup ──────────────────────────────────────────────────────────
 
 /**
@@ -132,79 +231,69 @@ export default {
     // ── 1. llms endpoints ────────────────────────────────────────────────────
     // `<name>.txt` maps to `<name>/<locale>.txt`: per-page files live at
     // `<route>/llms/<locale>.txt`, the concatenated dump at `/llms-full/…`.
-    // A miss is an explicit text 404 — falling through would hand the request
-    // to the SPA shell, a 200 no browser can render as .txt.
+    // A miss is an explicit text 404 — falling through would answer a .txt
+    // address with a document no agent can read as text.
     if (pathname.endsWith('/llms.txt') || pathname.endsWith('/llms-full.txt')) {
       const md = await tryServeMarkdown(env, url, locale, pathname.replace(/\.txt$/, ''));
-      if (md) return md;
-      return new Response('Not Found\n', {
-        status: 404,
-        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      return md ?? plainNotFound();
+    }
+
+    // ── 2. The route ─────────────────────────────────────────────────────────
+    // Asked once, before anything touches the asset store. A second spelling
+    // of a page's address is sent to the page, query string kept.
+    const resolved = resolveRoute(pathname);
+    if (resolved && 'redirect' in resolved) {
+      return new Response(null, {
+        status: 308,
+        headers: { Location: resolved.redirect + url.search, 'Cache-Control': REVALIDATE },
       });
     }
 
-    // ── 2. Static files ──────────────────────────────────────────────────────
-    // Any dotted path that is not a document. The gate is a heuristic, and it
-    // makes one demand of the rest of the site: routes and slugs stay
-    // dot-free, or they are misread as files and skip the document chain.
-    if (pathname.includes('.') && !pathname.endsWith('.html')) {
+    // ── 3. Static files ──────────────────────────────────────────────────────
+    // Any dotted path that is not a page and not an .html address. A miss is a
+    // real, uncacheable 404, wherever the file would have lived. Pages answers
+    // a missing file with the home document instead, and stamping that
+    // document with an asset's Cache-Control once pinned HTML under a hashed
+    // .js URL as immutable for a year — the loader MIME-rejected it on every
+    // later load (the white "Hata" page). A file is never an HTML document
+    // here, so HTML means the platform found nothing. A 200/206/304 for a real
+    // file passes through untouched — revalidations and range requests must
+    // not be swallowed.
+    if (!resolved && pathname.includes('.') && !/\.html$/i.test(pathname)) {
       const res = await env.ASSETS.fetch(request);
-
-      // Under /assets/ a miss must be a real, uncacheable 404. Pages answers
-      // it with the SPA shell instead, and stamping that shell with the
-      // asset's Cache-Control once pinned HTML under a hashed .js URL as
-      // immutable for a year — the loader MIME-rejected it on every later
-      // load (the white "Hata" page). `no-store` because a miss must not be
-      // remembered: the file may exist one deploy later. A 200/206/304 for a
-      // real file passes through untouched — revalidations and range requests
-      // must not be swallowed.
-      const isBuildAsset = pathname.startsWith('/assets/');
-      const isHtmlShell = /text\/html/i.test(res.headers.get('content-type') || '');
-      if (isBuildAsset && (res.status >= 400 || isHtmlShell)) {
-        return new Response('Not Found\n', {
-          status: 404,
-          headers: {
-            'Content-Type': 'text/plain; charset=utf-8',
-            'Cache-Control': 'no-store',
-          },
-        });
-      }
+      const isHtml = /text\/html/i.test(res.headers.get('content-type') || '');
+      if (res.status >= 400 || isHtml) return plainNotFound();
 
       const headers = new Headers(res.headers);
       headers.set('Cache-Control', assetCacheControl(pathname));
       return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
     }
 
-    // ── 3. Markdown negotiation ──────────────────────────────────────────────
+    // No page and no file: the miss is answered here, before the stages that
+    // serve a page.
+    if (!resolved) return notFound(env, url, request, locale, theme);
+    const { route } = resolved;
+
+    // ── 4. Markdown negotiation ──────────────────────────────────────────────
     // An agent that asks for markdown gets this page's llms text at the same
     // URL. Browsers never send `text/markdown`, and a bare `*/*` is no
     // preference — HTML stays the page's primary representation. A route
     // without llms/ falls through too: serving what we have beats a 406.
     if ((request.headers.get('accept') || '').includes('text/markdown')) {
-      const dir = pathname === '/' ? '/llms' : `${pathname.replace(/\/$/, '')}/llms`;
+      const dir = route === '/' ? '/llms' : `${route}/llms`;
       const md = await tryServeMarkdown(env, url, locale, dir);
       if (md) return md;
     }
 
-    // ── 4. The document ──────────────────────────────────────────────────────
+    // ── 5. The document ──────────────────────────────────────────────────────
     // Pattern: index[.theme][.locale].html, most specific first. Locale
     // outranks theme on a partial miss — the wrong colours in the right
-    // language beat the right colours in the wrong one. Each candidate carries
-    // the locale its file actually holds, so Content-Language reports what was
-    // served even when the chain falls back. Prerender emits every variant
-    // today; the tail is insurance, not a code path.
-    const basePath = pathname === '/' ? '/index' : `${pathname.replace(/\/$/, '')}/index`;
-    const themeSuffix = theme === DEFAULT_THEME ? '' : `.${theme}`;
-    const localeSuffix = locale === DEFAULT_LOCALE ? '' : `.${locale}`;
-
-    const candidates = [
-      { path: `${basePath}${themeSuffix}${localeSuffix}.html`, serves: locale },
-      { path: `${basePath}${localeSuffix}.html`, serves: locale },
-      { path: `${basePath}${themeSuffix}.html`, serves: DEFAULT_LOCALE },
-      { path: `${basePath}.html`, serves: DEFAULT_LOCALE },
-    ];
-
-    for (const candidate of candidates) {
+    // language beat the right colours in the wrong one. The build renders
+    // every variant of every route and fails when one is missing; that, and
+    // not the chain, is what guarantees the first candidate. On Pages a
+    // missing variant would come back as the home document with a 200, so the
+    // tail can only catch a miss where the asset store reports one.
+    for (const candidate of documentCandidates(route, locale, theme)) {
       try {
         const response = await env.ASSETS.fetch(new URL(candidate.path, url.origin).toString());
         if (response.status === 200) {
@@ -222,14 +311,9 @@ export default {
       }
     }
 
-    // ── 5. SPA fallback ──────────────────────────────────────────────────────
-    // Unknown paths return the shell as HTTP 200 and the client router renders
-    // the not-found page: the server layer answers for the app, the content
-    // layer answers for the page. Machine-facing misses were already handled
-    // with protocol 404s in stages 1 and 2.
-    const res = await env.ASSETS.fetch(request);
-    const headers = new Headers(res.headers);
-    headers.set('Cache-Control', REVALIDATE);
-    return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+    // ── 6. Not found ─────────────────────────────────────────────────────────
+    // A route of the build whose documents are not in the asset store: the
+    // deploy is broken, and a 404 says so.
+    return notFound(env, url, request, locale, theme);
   }
 };

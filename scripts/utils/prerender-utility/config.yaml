@@ -9,6 +9,11 @@ themes:
   - white
   - g100
 
+# The address the application's not-found page is rendered from. No route of
+# the router answers it, so what renders there is the page the router draws
+# for a missing route. The worker serves these documents with a 404.
+not_found_route: /not-found
+
 # Sitemap Settings
 exclude_from_sitemap: []
 

@@ -13,7 +13,7 @@
 /**
  * End-to-end contract suite for the edge worker.
  *
- * The worker's header comment describes six stages; this file is that
+ * The worker's header comment describes seven stages; this file is that
  * description made executable. It runs against the real production artefact —
  * `wrangler pages dev` over the built `dist/`, the same worker and the same
  * asset store the deployment uses — because the behaviors under test live in
@@ -22,11 +22,11 @@
  * a seam.
  *
  * Sections mirror the worker's stages, so a failure names the stage that
- * broke. Every assertion states the *observed, intended* contract, including
- * the deliberate oddities: unknown routes answer 200 with the shell (the
- * not-found page is the application's job), `/index.html` surfaces the
- * platform's 308, and a direct sidecar request is served but never cached as
- * immutable.
+ * broke. Every assertion states the *observed, intended* contract: a path
+ * with no page and no file behind it answers 404 (the application's not-found
+ * document for a person, plain text for a machine), a second spelling of a
+ * page's address redirects to the page, and a direct sidecar request is served
+ * but never cached as immutable.
  *
  * Usage:
  *   npm run prod           # the suite tests the build output — build first
@@ -73,6 +73,11 @@ const HASHED_WOFF2 = assetNames.find((n) => n.endsWith('.woff2'));
 // Optional on purpose: the sidecars are slated for removal, and the suite
 // must stay green the day they go.
 const SIDECAR = assetNames.find((n) => n.endsWith('.js.gz'));
+// The routes of this build, as the route builder wrote them for the prerender.
+const ROUTES = readFileSync(path.join(ROOT, 'routes.yaml'), 'utf8')
+  .split('\n')
+  .map((line) => line.match(/^\s*-\s+(\/\S*)\s*$/)?.[1])
+  .filter(Boolean);
 
 if (!HASHED_JS || !HASHED_CSS || !HASHED_WOFF2) {
   console.error('[test-worker] could not locate hashed js/css/woff2 fixtures in dist/');
@@ -279,7 +284,55 @@ async function run() {
     expect(!/^\s*<!doctype/i.test(r.body), 'body is the HTML shell');
   });
 
-  section('2. Static files — immutable hashes, protocol 404s under /assets/');
+  section('2. The route — every page of the build, and the second spellings of its address');
+
+  await test(`each of the ${ROUTES.length} routes of the build answers 200 with a document of its own`, async () => {
+    expect(ROUTES.length > 0, 'routes.yaml names no route');
+    const titles = new Set();
+    for (const route of ROUTES) {
+      const r = await probe(route);
+      expect(r.status === 200, `${route}: status ${r.status}`);
+      expect(!r.body.includes('error-page-container'), `${route}: the not-found document`);
+      titles.add(r.body.match(/<title>([^<]*)<\/title>/)?.[1]);
+    }
+    expect(titles.size === ROUTES.length, `${titles.size} distinct titles for ${ROUTES.length} routes`);
+  });
+
+  await test('/index.html redirects to /, stamped no-cache', async () => {
+    const r = await probe('/index.html');
+    expect(r.status === 308, `status ${r.status}`);
+    expect(header(r, 'location') === '/', `Location ${header(r, 'location')}`);
+    expect(header(r, 'cache-control') === 'no-cache', `Cache-Control ${header(r, 'cache-control')}`);
+  });
+
+  await test('a page asked for by its file redirects to the page', async () => {
+    for (const [asked, page] of [['/privacy/index.html', '/privacy'], ['/privacy.html', '/privacy'], ['/blog/index.html', '/blog']]) {
+      const r = await probe(asked);
+      expect(r.status === 308, `${asked}: status ${r.status}`);
+      expect(header(r, 'location') === page, `${asked}: Location ${header(r, 'location')}`);
+    }
+  });
+
+  await test('a route in another letter case redirects to the route', async () => {
+    const r = await probe('/Privacy');
+    expect(r.status === 308, `status ${r.status}`);
+    expect(header(r, 'location') === '/privacy', `Location ${header(r, 'location')}`);
+  });
+
+  await test('a redirect keeps the query string', async () => {
+    const r = await probe('/privacy/index.html?locale=en');
+    expect(r.status === 308, `status ${r.status}`);
+    expect(header(r, 'location') === '/privacy?locale=en', `Location ${header(r, 'location')}`);
+  });
+
+  await test('an .html address with no page behind it is a 404, a variant file by its name included', async () => {
+    for (const asked of ['/no-such.html', '/privacy/index.en.html', '/index.g100.html']) {
+      const r = await probe(asked);
+      expect(r.status === 404, `${asked}: status ${r.status}`);
+    }
+  });
+
+  section('3. Static files — immutable hashes, a protocol 404 for every miss');
 
   await test('hashed js is immutable for a year', async () => {
     const r = await probe(HASHED_JS);
@@ -318,6 +371,15 @@ async function run() {
     expect(header(r, 'cache-control') === 'no-store', `Cache-Control ${header(r, 'cache-control')}`);
   });
 
+  for (const missing of ['/no-such-image.png', '/no-such.txt', '/wp-login.php', '/.env', '/.well-known/security.txt']) {
+    await test(`a missing file outside /assets/ is a real 404 too: ${missing}`, async () => {
+      const r = await probe(missing);
+      expect(r.status === 404, `status ${r.status}`);
+      expect(header(r, 'content-type').startsWith('text/plain'), header(r, 'content-type'));
+      expect(header(r, 'cache-control') === 'no-store', `Cache-Control ${header(r, 'cache-control')}`);
+    });
+  }
+
   await test('favicon.svg revalidates (not hashed, not immutable)', async () => {
     const r = await probe('/favicon.svg');
     expect(r.status === 200, `status ${r.status}`);
@@ -353,7 +415,7 @@ async function run() {
     log('no .js.gz sidecar in dist/assets — sidecar test skipped (expected after their removal)');
   }
 
-  section('3. Markdown negotiation — the same URL, a second representation');
+  section('4. Markdown negotiation — the same URL, a second representation');
 
   await test('Accept: text/markdown turns a page into its llms text', async () => {
     const r = await probe('/privacy', { accept: 'text/markdown' });
@@ -382,7 +444,7 @@ async function run() {
     expect(header(r, 'content-type').startsWith('text/html'), header(r, 'content-type'));
   });
 
-  section('4. The document — variant chain');
+  section('5. The document — variant chain');
 
   await test('a real route resolves its variant', async () => {
     const r = await probe('/blog');
@@ -403,20 +465,70 @@ async function run() {
     expect(header(r, 'content-language') === 'en', `Content-Language ${header(r, 'content-language')}`);
   });
 
-  section('5. SPA fallback — the application answers for unknown pages');
+  section('6. Not found — a 404 for everyone, the app\'s not-found document for a person');
 
-  await test('an unknown route is the shell, 200, revalidated', async () => {
+  await test('an unknown route is a 404 with the not-found document, never stored', async () => {
     const r = await probe('/tamamen-olmayan-bir-sayfa');
-    expect(r.status === 200, `status ${r.status}`);
+    expect(r.status === 404, `status ${r.status}`);
     expect(header(r, 'content-type').startsWith('text/html'), header(r, 'content-type'));
-    expect(header(r, 'cache-control') === 'no-cache', `Cache-Control ${header(r, 'cache-control')}`);
-    expect(r.body.includes('id="root"'), 'shell has no root element');
+    expect(header(r, 'cache-control') === 'no-store', `Cache-Control ${header(r, 'cache-control')}`);
+    expect(r.body.includes('id="root"'), 'document has no root element');
+    expect(r.body.includes('error-page-container'), 'not the not-found document');
+    expect(/<meta[^>]*name="robots"[^>]*content="noindex/.test(r.body.replace(/\s+/g, ' ')), 'the document does not ask to stay out of indexes');
   });
 
-  await test('/index.html surfaces the platform 308, stamped no-cache', async () => {
-    const r = await probe('/index.html');
-    expect(r.status === 308, `status ${r.status}`);
-    expect(header(r, 'cache-control') === 'no-cache', `Cache-Control ${header(r, 'cache-control')}`);
+  await test('the not-found document is Turkish and white by default, and says so', async () => {
+    const r = await probe('/tamamen-olmayan-bir-sayfa');
+    expect(r.body.includes('lang="tr"'), 'lang is not tr');
+    expect(r.body.includes('data-carbon-theme="white"'), 'theme is not white');
+    expect(header(r, 'content-language') === 'tr', `Content-Language ${header(r, 'content-language')}`);
+  });
+
+  await test('the not-found document follows the locale cookie, header and document alike', async () => {
+    const r = await probe('/tamamen-olmayan-bir-sayfa', { cookie: 'preferred_locale=en' });
+    expect(r.status === 404, `status ${r.status}`);
+    expect(r.body.includes('lang="en"'), 'lang is not en');
+    expect(header(r, 'content-language') === 'en', `Content-Language ${header(r, 'content-language')}`);
+  });
+
+  await test('?locale= reaches the not-found document', async () => {
+    const r = await probe('/tamamen-olmayan-bir-sayfa?locale=en');
+    expect(r.body.includes('lang="en"'), 'lang is not en');
+    expect(header(r, 'content-language') === 'en', `Content-Language ${header(r, 'content-language')}`);
+  });
+
+  await test('the not-found document follows the theme cookie', async () => {
+    const r = await probe('/tamamen-olmayan-bir-sayfa', { cookie: 'preferred_theme=g100; preferred_locale=en' });
+    expect(r.body.includes('data-carbon-theme="g100"'), 'theme lost');
+    expect(r.body.includes('lang="en"'), 'locale lost');
+  });
+
+  await test('an unknown post, a nested path and a trailing slash are 404s as well', async () => {
+    for (const asked of ['/blog/olmayan-yazi', '/a/b/c', '/tamamen-olmayan-bir-sayfa/']) {
+      const r = await probe(asked);
+      expect(r.status === 404, `${asked}: status ${r.status}`);
+      expect(r.body.includes('error-page-container'), `${asked}: not the not-found document`);
+    }
+  });
+
+  await test('a client that asks for markdown gets the plain 404', async () => {
+    const r = await probe('/tamamen-olmayan-bir-sayfa', { accept: 'text/markdown' });
+    expect(r.status === 404, `status ${r.status}`);
+    expect(header(r, 'content-type').startsWith('text/plain'), header(r, 'content-type'));
+  });
+
+  await test('the address the not-found document was rendered from is a 404 itself', async () => {
+    const r = await probe('/not-found');
+    expect(r.status === 404, `status ${r.status}`);
+    expect(r.body.includes('error-page-container'), 'not the not-found document');
+  });
+
+  await test('no miss carries the home document', async () => {
+    const home = await probe('/');
+    for (const asked of ['/tamamen-olmayan-bir-sayfa', '/blog/olmayan-yazi', '/no-such.html', '/no-such-image.png', '/.env']) {
+      const r = await probe(asked);
+      expect(sha(r.body) !== sha(home.body), `${asked}: the home document`);
+    }
   });
 }
 

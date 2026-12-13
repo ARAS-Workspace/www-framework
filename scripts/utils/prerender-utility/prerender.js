@@ -37,6 +37,7 @@ const ROUTES_PATH = join(PROJECT_ROOT, 'routes.yaml');
  * @property {string[]} locales
  * @property {string[]} themes
  * @property {string[]} routes
+ * @property {string} not_found_route
  * @property {string[]} [exclude_from_sitemap]
  * @property {{ headless?: boolean, concurrency?: number }} [playwright]
  * @property {number} page_load_timeout
@@ -203,7 +204,7 @@ async function prerenderAll(config) {
   // noinspection HttpUrlsUsage
   const prodDomain = config.production_url.replace('https://', '').replace('http://', '');
 
-  log.info(`Pre-rendering ${config.routes.length} routes × ${config.locales.length} locales × ${config.themes.length} themes`);
+  log.info(`Pre-rendering ${config.routes.length} routes and the not-found page × ${config.locales.length} locales × ${config.themes.length} themes`);
   log.info(`DNS Override: ${prodDomain} → localhost:${config.preview_port}`);
 
   const browser = await chromium.launch({
@@ -222,7 +223,10 @@ async function prerenderAll(config) {
 
   /** @type {Array<{ route: string, locale: string, theme: string }>} */
   const tasks = [];
-  for (const route of config.routes) {
+  // The not-found page is rendered like a route, from an address no route of
+  // the router answers. It is not one of config.routes: the sitemap and the
+  // worker's route list leave it out, and the worker serves it with a 404.
+  for (const route of [...config.routes, config.not_found_route]) {
     for (const locale of config.locales) {
       for (const theme of config.themes) {
         tasks.push({ route, locale, theme });
@@ -344,10 +348,12 @@ async function main() {
         .replace('__LOCALES__', JSON.stringify(config.locales))
         .replace('__DEFAULT_LOCALE__', `'${config.default_locale}'`)
         .replace('__THEMES__', JSON.stringify(config.themes))
-        .replace('__DEFAULT_THEME__', `'${config.default_theme}'`);
+        .replace('__DEFAULT_THEME__', `'${config.default_theme}'`)
+        .replace('__ROUTES__', JSON.stringify(config.routes))
+        .replace('__NOT_FOUND_ROUTE__', `'${config.not_found_route}'`);
 
       writeFileSync(join(DIST_DIR, '_worker.js'), workerCode, 'utf-8');
-      log.info(`CF Worker built (locales: ${config.locales.join(', ')}, themes: ${config.themes.join(', ')})`);
+      log.info(`CF Worker built (locales: ${config.locales.join(', ')}, themes: ${config.themes.join(', ')}, routes: ${config.routes.length})`);
     } catch (error) {
       log.warning(`Failed to build _worker.js: ${error.message}`);
     }
@@ -365,7 +371,7 @@ async function main() {
 
     // Pre-render all routes
     const successCount = await prerenderAll(config);
-    const total = config.routes.length * config.locales.length * config.themes.length;
+    const total = (config.routes.length + 1) * config.locales.length * config.themes.length;
 
     log.info(`Complete: ${successCount}/${total} successful`);
     return successCount === total;
