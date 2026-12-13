@@ -1,4 +1,6 @@
 @use '@carbon/react/scss/breakpoint' as bp;
+@use '@carbon/react/scss/spacing' as spacing;
+@use '@carbon/react/scss/type' as type;
 
 // The trigger is a real <button> (it opens a modal) dressed as one of the intro
 // links: it already carries .home-link (inline-flex, centred), so here we only
@@ -30,6 +32,25 @@
 
 .home-pgp-snippet {
   inline-size: 100%;
+}
+
+// The note lines up with the two snippets under it: Carbon caps a snippet at
+// 48rem and an inline notification at less, by viewport.
+.pgp-modal .home-pgp-notice {
+  max-inline-size: 48rem;
+  min-inline-size: 0;
+  margin-block-end: spacing.$spacing-05;
+}
+
+.home-pgp-fingerprint__label {
+  @include type.type-style('label-01');
+
+  margin: 0 0 spacing.$spacing-03;
+  color: var(--cds-text-secondary);
+}
+
+.home-pgp-fingerprint {
+  margin-block-end: spacing.$spacing-05;
 }
 
 // Modal — full-screen on mobile so the page never shows behind/below it (the

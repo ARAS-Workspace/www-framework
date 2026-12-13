@@ -11,12 +11,13 @@
  */
 
 import React, { useState } from 'react';
-import { Modal, CodeSnippet } from '@carbon/react';
+import { Modal, CodeSnippet, InlineNotification } from '@carbon/react';
 import { Password } from '@carbon/icons-react';
 
 import { useLocale } from '@shared/hooks';
 import { translate } from '@shared/translations';
 import publicKey from './assets/PgpKey/public-key.asc?raw';
+import fingerprint from './assets/PgpKey/fingerprint.txt?raw';
 import './styles/PgpKey.scss';
 
 /**
@@ -24,6 +25,11 @@ import './styles/PgpKey.scss';
  * opens a modal holding the owner's PGP public key in a Carbon CodeSnippet —
  * a scrollable code block with a built-in copy button, so the key can be lifted
  * straight into a keyring. The key is inlined from an .asc asset.
+ *
+ * The key is the messaging key. Above it the modal gives a note on its
+ * algorithm and on the GnuPG versions that can use it, and the fingerprint in
+ * a one-line snippet with its own copy button. Both assets hold what
+ * SECURITY.md on the main branch of phantom-wg publishes.
  */
 const PgpKey: React.FC = () => {
   const [open, setOpen] = useState(false);
@@ -52,6 +58,23 @@ const PgpKey: React.FC = () => {
         modalAriaLabel={t.pgp.heading}
         closeButtonLabel={t.pgp.close}
       >
+        <InlineNotification
+          kind="info"
+          lowContrast
+          hideCloseButton
+          className="home-pgp-notice"
+          title={t.pgp.noticeTitle}
+          subtitle={t.pgp.notice}
+        />
+        <p className="home-pgp-fingerprint__label">{t.pgp.fingerprint}</p>
+        <CodeSnippet
+          type="single"
+          feedback={t.pgp.copied}
+          copyButtonDescription={t.pgp.copyFingerprint}
+          className="home-pgp-fingerprint"
+        >
+          {fingerprint.trim()}
+        </CodeSnippet>
         <CodeSnippet
           type="multi"
           feedback={t.pgp.copied}
