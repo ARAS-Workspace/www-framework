@@ -223,9 +223,10 @@ async function prerenderAll(config) {
 
   /** @type {Array<{ route: string, locale: string, theme: string }>} */
   const tasks = [];
-  // The not-found page is rendered like a route, from an address no route of
-  // the router answers. It is not one of config.routes: the sitemap and the
-  // worker's route list leave it out, and the worker serves it with a 404.
+  // The not-found page is rendered like a route, from an address that names
+  // no page: the router's catch-all route draws it. It is not one of
+  // config.routes: the sitemap and the worker's route list leave it out, and
+  // the worker serves it with a 404.
   for (const route of [...config.routes, config.not_found_route]) {
     for (const locale of config.locales) {
       for (const theme of config.themes) {

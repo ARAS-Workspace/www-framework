@@ -292,7 +292,7 @@ async function run() {
     for (const route of ROUTES) {
       const r = await probe(route);
       expect(r.status === 200, `${route}: status ${r.status}`);
-      expect(!r.body.includes('error-page-container'), `${route}: the not-found document`);
+      expect(!r.body.includes('error-page-section'), `${route}: the not-found document`);
       titles.add(r.body.match(/<title>([^<]*)<\/title>/)?.[1]);
     }
     expect(titles.size === ROUTES.length, `${titles.size} distinct titles for ${ROUTES.length} routes`);
@@ -473,8 +473,23 @@ async function run() {
     expect(header(r, 'content-type').startsWith('text/html'), header(r, 'content-type'));
     expect(header(r, 'cache-control') === 'no-store', `Cache-Control ${header(r, 'cache-control')}`);
     expect(r.body.includes('id="root"'), 'document has no root element');
-    expect(r.body.includes('error-page-container'), 'not the not-found document');
+    expect(r.body.includes('error-page-section'), 'not the not-found document');
     expect(/<meta[^>]*name="robots"[^>]*content="noindex/.test(r.body.replace(/\s+/g, ' ')), 'the document does not ask to stay out of indexes');
+  });
+
+  await test('the not-found document is a page of the site: it stands inside the layout', async () => {
+    const r = await probe('/tamamen-olmayan-bir-sayfa');
+    expect(/<header\b/.test(r.body), 'no header');
+    expect(r.body.includes('id="main-content"'), 'no content region');
+    expect(/<footer\b/.test(r.body), 'no footer');
+  });
+
+  await test('the not-found document names no address of its own', async () => {
+    const r = await probe('/tamamen-olmayan-bir-sayfa');
+    const head = r.body.replace(/\s+/g, ' ');
+    expect(!/rel="canonical"/.test(head), 'a canonical link');
+    expect(!/hreflang=/.test(head), 'an hreflang link');
+    expect(!/property="og:url"/.test(head), 'an og:url');
   });
 
   await test('the not-found document is Turkish and white by default, and says so', async () => {
@@ -507,7 +522,7 @@ async function run() {
     for (const asked of ['/blog/olmayan-yazi', '/a/b/c', '/tamamen-olmayan-bir-sayfa/']) {
       const r = await probe(asked);
       expect(r.status === 404, `${asked}: status ${r.status}`);
-      expect(r.body.includes('error-page-container'), `${asked}: not the not-found document`);
+      expect(r.body.includes('error-page-section'), `${asked}: not the not-found document`);
     }
   });
 
@@ -520,7 +535,7 @@ async function run() {
   await test('the address the not-found document was rendered from is a 404 itself', async () => {
     const r = await probe('/not-found');
     expect(r.status === 404, `status ${r.status}`);
-    expect(r.body.includes('error-page-container'), 'not the not-found document');
+    expect(r.body.includes('error-page-section'), 'not the not-found document');
   });
 
   await test('no miss carries the home document', async () => {
