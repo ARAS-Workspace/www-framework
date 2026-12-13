@@ -4,6 +4,7 @@ import { Button } from '@carbon/react';
 import { ArrowLeft, WarningAlt } from '@carbon/icons-react';
 import { useLocale } from '@shared/hooks';
 import { translate } from '@shared/translations';
+import SEO from '@shared/components/content/SEO';
 import './styles/common.scss';
 
 const NotFoundPage: React.FC = () => {
@@ -13,6 +14,7 @@ const NotFoundPage: React.FC = () => {
 
   return (
     <div className="error-page-container">
+      <SEO title={t.errorPages.notFound.title} description={t.errorPages.notFound.description} noIndex />
       <div className="error-page-content">
         <div className="error-icon-wrapper">
           <WarningAlt className="error-icon" />
