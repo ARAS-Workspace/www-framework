@@ -59,6 +59,10 @@ const SEO: React.FC<SEOProps> = ({
 
   const allSchemas = propSchemas;
 
+  // A page that asks to stay unindexed names no address of its own: no
+  // og:url, no twitter:url, and below no canonical and no hreflang. The
+  // not-found document is rendered once and served for every missing path, so
+  // an address written into it would be the one it was rendered from.
   const meta = useMemo(() => [
     { name: 'title', content: fullTitle },
     { name: 'description', content: finalDescription },
@@ -66,7 +70,7 @@ const SEO: React.FC<SEOProps> = ({
     { name: 'robots', content: robotsContent },
     { httpEquiv: 'content-language', content: locale },
     { property: 'og:type', content: type },
-    { property: 'og:url', content: canonicalUrl },
+    ...(noIndex ? [] : [{ property: 'og:url', content: canonicalUrl }]),
     { property: 'og:title', content: fullTitle },
     { property: 'og:description', content: finalDescription },
     { property: 'og:image', content: fullImage },
@@ -74,19 +78,19 @@ const SEO: React.FC<SEOProps> = ({
     { property: 'og:locale', content: siteConfig.locale },
     { property: 'og:locale:alternate', content: altOgLocale },
     { name: 'twitter:card', content: 'summary_large_image' },
-    { name: 'twitter:url', content: canonicalUrl },
+    ...(noIndex ? [] : [{ name: 'twitter:url', content: canonicalUrl }]),
     { name: 'twitter:title', content: fullTitle },
     { name: 'twitter:description', content: finalDescription },
     { name: 'twitter:image', content: fullImage },
-  ], [fullTitle, finalDescription, canonicalUrl, fullImage, type, robotsContent, locale, siteConfig, altOgLocale]);
+  ], [fullTitle, finalDescription, canonicalUrl, fullImage, type, robotsContent, noIndex, locale, siteConfig, altOgLocale]);
 
-  const links = useMemo(() => [
+  const links = useMemo(() => (noIndex ? [] : [
     { rel: 'canonical', href: canonicalUrl },
     // hreflang pair + x-default — identical on every locale variant, and
     // each href matches that variant's own canonical (sitemap agrees).
     ...LOCALES.map((l) => ({ rel: 'alternate', href: localeUrl(l), hrefLang: l })),
     { rel: 'alternate', href: fullUrl, hrefLang: 'x-default' },
-  ], [canonicalUrl, fullUrl, locale]);
+  ]), [canonicalUrl, fullUrl, locale, noIndex]);
 
   useHead({
     title: fullTitle,
