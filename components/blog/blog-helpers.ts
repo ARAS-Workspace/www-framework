@@ -27,6 +27,9 @@ export const formatBlogDate = (kvDate: string, locale: Locale): string => {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
+    // Istanbul's day wherever the page is rendered or read: the kv date is
+    // Istanbul time, and a clock in another zone would show another day.
+    timeZone: 'Europe/Istanbul',
   }).format(date);
 };
 
