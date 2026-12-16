@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// noinspection HttpUrlsUsage
 
 /**
  * SSG Pre-Rendering Pipeline — emrearas.com
@@ -7,19 +6,19 @@
  * Adapted from emrearas.com prerender utility.
  * Cookie-based locale: output as index[.theme][.locale].html
  *
+ * The documents are React's own server render of the application
+ * (src/entry-server.tsx, built by `npm run build:server`), set into the shell
+ * the client build wrote. The browser adopts them as they stand.
+ *
  * Usage: npm run prod
  * Requirements: npm --prefix tools/scripts ci
- *               npx playwright install chromium
  */
 
-import { chromium } from '@playwright/test';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
-import { dirname, join } from 'path';
-import { fileURLToPath } from 'url';
-import { spawn } from 'child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { dirname, join, relative, sep } from 'path';
+import { fileURLToPath, pathToFileURL } from 'url';
 import yaml from 'js-yaml';
-import pLimit from 'p-limit';
-import prettier from 'prettier';
+import { buildRoutePages } from '../../lib/route-sources.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -27,11 +26,16 @@ const PROJECT_ROOT = join(__dirname, '..', '..', '..', '..');
 const DIST_DIR = join(PROJECT_ROOT, 'dist');
 const CONFIG_PATH = join(__dirname, 'config.yaml');
 const ROUTES_PATH = join(PROJECT_ROOT, 'routes.yaml');
+const ROUTER_PATH = join(PROJECT_ROOT, 'src/router/index.tsx');
+const SRC_ROOT = join(PROJECT_ROOT, 'src');
+// The application's server render, built by `npm run build:server`.
+const SERVER_ENTRY = join(PROJECT_ROOT, 'build/server/entry-server.js');
+// Which file each module became, written by the client build.
+const MANIFEST_DIR = join(DIST_DIR, '.vite');
 
 /**
  * @typedef {Object} Config
  * @property {string} production_url
- * @property {number} preview_port
  * @property {string} default_locale
  * @property {string} default_theme
  * @property {string[]} locales
@@ -39,11 +43,6 @@ const ROUTES_PATH = join(PROJECT_ROOT, 'routes.yaml');
  * @property {string[]} routes
  * @property {string} not_found_route
  * @property {string[]} [exclude_from_sitemap]
- * @property {{ headless?: boolean, concurrency?: number }} [playwright]
- * @property {number} page_load_timeout
- * @property {number} wait_for_ready_timeout
- * @property {number} network_idle_timeout
- * @property {number} additional_wait
  */
 
 const log = {
@@ -71,71 +70,110 @@ function loadConfig() {
 }
 
 /**
- * Start preview server as subprocess
+ * The files each document loads, keyed `<route>|<locale>`: the module of the
+ * route's page, its MDX body in that locale, and everything the two import,
+ * as the client build named them. In the browser Vite adds these links itself
+ * when the page's code runs. Written into the document, the page is styled
+ * before any script and its scripts are fetched together.
  * @param {Config} config
- * @returns {Promise<import('child_process').ChildProcess>}
+ * @returns {Map<string, { scripts: string[], styles: string[] }>}
  */
-function startPreviewServer(config) {
-  return new Promise((resolve, reject) => {
-    log.info(`Starting preview server on port ${config.preview_port}`);
+function collectPageFiles(config) {
+  /** @type {Record<string, { file: string, imports?: string[], css?: string[] }>} */
+  const manifest = JSON.parse(readFileSync(join(MANIFEST_DIR, 'manifest.json'), 'utf8'));
 
-    const serverProcess = spawn(
-      'npm',
-      ['run', 'preview', '--', '--port', config.preview_port.toString()],
-      { cwd: PROJECT_ROOT, stdio: 'pipe' }
-    );
+  /**
+   * A module and everything it imports statically.
+   * @param {string} key
+   * @param {Set<string>} seen
+   * @returns {Set<string>}
+   */
+  const reach = (key, seen) => {
+    if (seen.has(key)) return seen;
+    if (!manifest[key]) throw new Error(`The client build has no module ${key}`);
+    seen.add(key);
+    for (const imported of manifest[key].imports ?? []) reach(imported, seen);
+    return seen;
+  };
 
-    const timeout = setTimeout(() => {
-      log.info(`Preview server started (PID: ${serverProcess.pid})`);
-      resolve(serverProcess);
-    }, 3000);
+  // What the entry script brings is in every document already.
+  const entry = reach('index.html', new Set());
+  const entryStyles = new Set([...entry].flatMap((key) => manifest[key].css ?? []));
 
-    serverProcess.on('error', (error) => {
-      clearTimeout(timeout);
-      reject(error);
-    });
+  const pages = buildRoutePages(ROUTER_PATH, SRC_ROOT);
+  const files = new Map();
+  for (const route of config.routes) {
+    const page = pages.get(route);
+    if (!page) throw new Error(`The router has no page for ${route}`);
 
-    serverProcess.on('exit', (code) => {
-      if (code !== null && code !== 0) {
-        clearTimeout(timeout);
-        reject(new Error(`Server exited with code ${code}`));
+    for (const locale of config.locales) {
+      // The body in this locale, or the default locale's where a page has not
+      // been translated: the fallback the application itself makes.
+      const named = locale === config.default_locale ? 'index.mdx' : `index.${locale}.mdx`;
+      const body = [named, 'index.mdx'].map((name) => join(page.content, name)).find((file) => existsSync(file));
+
+      const keys = new Set();
+      for (const module of body ? [page.component, body] : [page.component]) {
+        reach(relative(PROJECT_ROOT, module).split(sep).join('/'), keys);
       }
-    });
-  });
-}
-
-/**
- * Stop preview server
- * @param {import('child_process').ChildProcess | null} serverProcess
- */
-function stopPreviewServer(serverProcess) {
-  if (serverProcess && !serverProcess.killed) {
-    log.info('Stopping preview server');
-    try {
-      serverProcess.kill('SIGTERM');
-      setTimeout(() => {
-        if (!serverProcess.killed) serverProcess.kill('SIGKILL');
-      }, 3000);
-    } catch (error) {
-      log.warning(`Server stop error: ${error.message}`);
+      const added = [...keys].filter((key) => !entry.has(key));
+      files.set(`${route}|${locale}`, {
+        scripts: added.map((key) => manifest[key].file),
+        styles: [...new Set(added.flatMap((key) => manifest[key].css ?? []))].filter((file) => !entryStyles.has(file)),
+      });
     }
   }
+  return files;
 }
 
+const attr = (/** @type {unknown} */ value) => String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+
 /**
- * Pre-render a single route with locale and theme. Writes nothing: the
- * document goes back to prerenderAll, which writes every document after the
- * last render.
- * @param {import('@playwright/test').Page} page
+ * The head a page asked for, as the tags the application writes in the
+ * browser (src/shared/hooks/useHead.ts): what its first effect finds there is
+ * what it would have written.
+ * @param {{ meta?: any[], links?: any[], schemas?: any[] }} head
+ * @returns {string[]}
+ */
+function headMarkup(head) {
+  const tags = [];
+  for (const tag of head.meta ?? []) {
+    const name = tag.name ? ` name="${attr(tag.name)}"` : '';
+    const property = tag.property ? ` property="${attr(tag.property)}"` : '';
+    const equiv = tag.httpEquiv ? ` http-equiv="${attr(tag.httpEquiv)}"` : '';
+    tags.push(`<meta${name}${property}${equiv} content="${attr(tag.content)}" data-head="true">`);
+  }
+  for (const tag of head.links ?? []) {
+    const lang = tag.hrefLang ? ` hreflang="${attr(tag.hrefLang)}"` : '';
+    tags.push(`<link rel="${attr(tag.rel)}" href="${attr(tag.href)}"${lang} data-head="true">`);
+  }
+  for (const schema of head.schemas ?? []) {
+    tags.push(`<script type="application/ld+json" data-head="true">${JSON.stringify(schema).replace(/</g, '\\u003c')}</script>`);
+  }
+  return tags;
+}
+
+// The places of the shell a document is set into, each there exactly once.
+const SHELL = {
+  html: /<html lang="[^"]*">/,
+  head: /<\/head>/,
+  root: /<div id="root"><\/div>/,
+};
+
+/**
+ * Render a single route with locale and theme. Writes nothing: the document
+ * goes back to prerenderAll, which writes every document after the last
+ * render.
+ * @param {(url: string, locale: string, theme: string) => Promise<{ html: string, head: any }>} render
+ * @param {string} shell
+ * @param {Map<string, { scripts: string[], styles: string[] }>} files
  * @param {string} route
  * @param {string} locale
  * @param {string} theme
  * @param {Config} config
  * @returns {Promise<{ outputPath: string, html: string } | null>} null when the render failed
  */
-async function prerenderRoute(page, route, locale, theme, config) {
-  const renderUrl = `${config.production_url}${route}?__prerendering=true&locale=${locale}&theme=${theme}`;
-
+async function prerenderRoute(render, shell, files, route, locale, theme, config) {
   // Filename pattern: index[.theme][.locale].html
   const outputFile = route === '/' ? 'index' : `${route.replace(/^\//, '')}/index`;
   const themeSuffix = theme === config.default_theme ? '' : `.${theme}`;
@@ -146,49 +184,38 @@ async function prerenderRoute(page, route, locale, theme, config) {
   log.info(`Rendering ${label}`);
 
   try {
-    await page.goto(renderUrl, {
-      waitUntil: 'domcontentloaded',
-      timeout: config.page_load_timeout * 1000,
-    });
+    const rendered = await render(`${config.production_url}${route}`, locale, theme);
 
-    await page.waitForFunction(() => document.querySelector('#root')?.innerHTML?.length > 100, {
-      timeout: config.wait_for_ready_timeout * 1000,
-    });
+    // React marks a part that was still loading, or that failed, when the
+    // render ended. Such a part would be the loading indicator in the file,
+    // for every visitor: the document is whole or it is not written.
+    if (/<!--\$[?!]-->/.test(rendered.html)) {
+      log.error(`A part of ${label} was not rendered`);
+      return null;
+    }
 
-    await page.waitForLoadState('networkidle', {
-      timeout: config.network_idle_timeout * 1000,
-    });
-
-    await page.waitForTimeout(config.additional_wait * 1000);
-
-    // The snapshot already names the page's own assets: Vite's runtime adds a
-    // modulepreload link for every chunk the route imports and a stylesheet
-    // link for its CSS, so no hints are added here. The links are written by
-    // path: Vite 8 sets them as full URLs, and a render runs under the
-    // production host name, which every other address would then load from.
-    await page.evaluate(() => {
-      for (const link of document.querySelectorAll('link[rel="modulepreload"], link[rel="stylesheet"]')) {
-        if (!link.getAttribute('href')) continue;
-        const url = new URL(link.href);
-        if (url.origin === window.location.origin) link.setAttribute('href', url.pathname + url.search);
-      }
-    });
-    const html = await page.content();
+    const links = files.get(`${route}|${locale}`);
+    const inHead = [
+      ...(rendered.head ? headMarkup(rendered.head) : []),
+      ...(links?.scripts ?? []).map((file) => `<link rel="modulepreload" as="script" crossorigin href="/${file}">`),
+      ...(links?.styles ?? []).map((file) => `<link rel="stylesheet" crossorigin href="/${file}">`),
+    ];
+    // data-route: the address this document was rendered from. The not-found
+    // document is served for other addresses, and the application's first
+    // render there has to be the render this one was.
+    let html = shell
+      .replace(SHELL.html, () => `<html lang="${locale}" data-carbon-theme="${theme}" data-route="${route}">`)
+      .replace(SHELL.head, () => `  ${inHead.join('\n    ')}\n  </head>`)
+      .replace(SHELL.root, () => `<div id="root">${rendered.html}</div>`);
+    if (rendered.head) html = html.replace(/<title>[^<]*<\/title>/, () => `<title>${attr(rendered.head.title)}</title>`);
 
     if (html.length < 1000) {
       log.error(`Empty HTML for ${label}`);
       return null;
     }
 
-    const beautifiedHtml = await prettier.format(html, {
-      parser: 'html',
-      printWidth: 120,
-      tabWidth: 2,
-      useTabs: false,
-    });
-
     log.info(`Success: ${label}`);
-    return { outputPath, html: beautifiedHtml };
+    return { outputPath, html };
   } catch (error) {
     log.error(`Failed ${label}: ${error.message.substring(0, 150)}`);
     return null;
@@ -201,25 +228,20 @@ async function prerenderRoute(page, route, locale, theme, config) {
  * @returns {Promise<number>} Number of successful renders
  */
 async function prerenderAll(config) {
-  // noinspection HttpUrlsUsage
-  const prodDomain = config.production_url.replace('https://', '').replace('http://', '');
+  const shell = readFileSync(join(DIST_DIR, 'index.html'), 'utf8');
+  for (const [name, part] of Object.entries(SHELL)) {
+    if ((shell.match(new RegExp(part.source, 'g')) ?? []).length !== 1) {
+      throw new Error(`dist/index.html is not the shell of the client build (its ${name} part is not there once). Run npm run build first`);
+    }
+  }
+
+  const files = collectPageFiles(config);
+  // The manifest is the build's own record, not a file of the site.
+  rmSync(MANIFEST_DIR, { recursive: true, force: true });
+
+  const { render } = await import(pathToFileURL(SERVER_ENTRY).href);
 
   log.info(`Pre-rendering ${config.routes.length} routes and the not-found page × ${config.locales.length} locales × ${config.themes.length} themes`);
-  log.info(`DNS Override: ${prodDomain} → localhost:${config.preview_port}`);
-
-  const browser = await chromium.launch({
-    headless: config.playwright?.headless ?? true,
-    args: [
-      `--host-resolver-rules=MAP ${prodDomain}:443 localhost:${config.preview_port}`,
-      '--ignore-certificate-errors',
-    ],
-  });
-
-  const context = await browser.newContext({ ignoreHTTPSErrors: true });
-  const concurrency = config.playwright?.concurrency || 5;
-  const limit = pLimit(concurrency);
-
-  log.info(`Rendering with concurrency: ${concurrency}`);
 
   /** @type {Array<{ route: string, locale: string, theme: string }>} */
   const tasks = [];
@@ -235,24 +257,13 @@ async function prerenderAll(config) {
     }
   }
 
-  const results = await Promise.all(
-    tasks.map(({ route, locale, theme }) =>
-      limit(async () => {
-        const page = await context.newPage();
-        try {
-          return await prerenderRoute(page, route, locale, theme, config);
-        } finally {
-          await page.close();
-        }
-      })
-    )
-  );
+  const results = [];
+  for (const { route, locale, theme } of tasks) {
+    results.push(await prerenderRoute(render, shell, files, route, locale, theme, config));
+  }
 
-  await browser.close();
-
-  // Written only now. The preview server answers every route with
-  // dist/index.html, so a document written during the run would be the shell
-  // of every render that starts after it.
+  // Written after the last render. The home document takes the shell's place
+  // in dist/, and the shell was read before any document existed.
   const rendered = results.filter((result) => result !== null);
   for (const { outputPath, html } of rendered) {
     const outputDir = dirname(outputPath);
@@ -330,8 +341,6 @@ function generateRobotsTxt(config) {
  */
 async function main() {
   log.info('SSG Pre-Rendering - Starting');
-  /** @type {import('child_process').ChildProcess | null} */
-  let serverProcess = null;
 
   try {
     const config = loadConfig();
@@ -339,6 +348,11 @@ async function main() {
 
     if (!existsSync(DIST_DIR)) {
       log.error('dist/ not found. Run npm run build first');
+      return false;
+    }
+
+    if (!existsSync(SERVER_ENTRY)) {
+      log.error('build/server/ not found. Run npm run build:server first');
       return false;
     }
 
@@ -367,9 +381,6 @@ async function main() {
       log.warning(`Failed to generate sitemap/robots.txt: ${error.message}`);
     }
 
-    // Start preview server
-    serverProcess = await startPreviewServer(config);
-
     // Pre-render all routes
     const successCount = await prerenderAll(config);
     const total = (config.routes.length + 1) * config.locales.length * config.themes.length;
@@ -383,8 +394,6 @@ async function main() {
       log.error(`Fatal error: ${error.message}`);
     }
     return false;
-  } finally {
-    stopPreviewServer(serverProcess);
   }
 }
 

@@ -89,9 +89,11 @@ function expandContentRoute(rawRoute, componentDir) {
  * @param {string} routerPath  Absolute path to src/router/index.tsx.
  * @param {string} srcRoot     Absolute path to src/ — `@pages` resolves to
  *   `<srcRoot>/pages`, `@shared` to `<srcRoot>/shared`.
- * @returns {Map<string, string>}  route → page directory
+ * @returns {{ routeDir: Map<string, string>, routePage: Map<string, { component: string, content: string }> }}
+ *   route → page directory, and route → the module file of its page with the
+ *   directory its MDX bodies live in
  */
-export function buildRouteMap(routerPath, srcRoot) {
+function readRouter(routerPath, srcRoot) {
   const ast = parse(readFileSync(routerPath, 'utf8'), {
     sourceType: 'module',
     plugins: ['typescript', 'jsx'],
@@ -111,9 +113,19 @@ export function buildRouteMap(routerPath, srcRoot) {
     return path.dirname(abs);
   };
 
+  /** @param {string} lit  Lazy-import string literal. @returns {string|null} The module file behind it. */
+  const resolveFile = (lit) => {
+    const alias = ALIASES.find((a) => lit.startsWith(a.prefix));
+    if (!alias) return null;
+    const abs = path.join(alias.root, lit.slice(alias.prefix.length));
+    return existsSync(abs) && statSync(abs).isDirectory() ? path.join(abs, 'index.tsx') : `${abs}.tsx`;
+  };
+
   // ── Pass 1: component name → source directory ─────────────────────
   /** @type {Map<string, string>} */
   const componentDir = new Map();
+  /** @type {Map<string, string>} */
+  const componentFile = new Map();
   // Arrow-as-property (not a method shorthand) so it isn't misread as an unused
   // named method — Babel invokes it as a visitor, it's never "unused".
   traverse(ast, {
@@ -126,13 +138,18 @@ export function buildRouteMap(routerPath, srcRoot) {
       const lit = body.arguments[0];
       if (lit?.type !== 'StringLiteral') return;
       const dir = resolveDir(lit.value);
-      if (dir) componentDir.set(name, dir);
+      if (dir) {
+        componentDir.set(name, dir);
+        componentFile.set(name, resolveFile(lit.value));
+      }
     },
   });
 
   // ── Pass 2: walk the route tree, accumulate paths, map route → dir ─
   /** @type {Map<string, string>} */
   const routeDir = new Map();
+  /** @type {Map<string, { component: string, content: string }>} */
+  const routePage = new Map();
 
   const joinPath = (parent, child) => {
     if (!child) return parent;
@@ -170,9 +187,11 @@ export function buildRouteMap(routerPath, srcRoot) {
         // Content-driven route → one entry per content directory (see header).
         for (const [route, contentDir] of expandContentRoute(raw, dir)) {
           routeDir.set(route, contentDir);
+          routePage.set(route, { component: componentFile.get(elementName), content: contentDir });
         }
       } else {
         routeDir.set(raw, dir);
+        routePage.set(raw, { component: componentFile.get(elementName), content: dir });
       }
     }
     if (children) {
@@ -195,5 +214,30 @@ export function buildRouteMap(routerPath, srcRoot) {
     },
   });
 
-  return routeDir;
+  return { routeDir, routePage };
+}
+
+/**
+ * Route → page directory, read from the router (see `readRouter`).
+ *
+ * @param {string} routerPath  Absolute path to src/router/index.tsx.
+ * @param {string} srcRoot     Absolute path to src/.
+ * @returns {Map<string, string>}
+ */
+export function buildRouteMap(routerPath, srcRoot) {
+  return readRouter(routerPath, srcRoot).routeDir;
+}
+
+/**
+ * Route → the module file of its page (the router's lazy import) and the
+ * directory its MDX bodies live in: the page's own directory, or the content
+ * directory of a post. The prerender reads the files a document loads from
+ * these.
+ *
+ * @param {string} routerPath  Absolute path to src/router/index.tsx.
+ * @param {string} srcRoot     Absolute path to src/.
+ * @returns {Map<string, { component: string, content: string }>}
+ */
+export function buildRoutePages(routerPath, srcRoot) {
+  return readRouter(routerPath, srcRoot).routePage;
 }
