@@ -39,6 +39,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildRouteList } from './lib/route-sources.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '../..');
@@ -73,11 +74,10 @@ const HASHED_WOFF2 = assetNames.find((n) => n.endsWith('.woff2'));
 // Optional on purpose: the sidecars are slated for removal, and the suite
 // must stay green the day they go.
 const SIDECAR = assetNames.find((n) => n.endsWith('.js.gz'));
-// The routes of this build, as the route builder wrote them for the prerender.
-const ROUTES = readFileSync(path.join(ROOT, 'routes.yaml'), 'utf8')
-  .split('\n')
-  .map((line) => line.match(/^\s*-\s+(\/\S*)\s*$/)?.[1])
-  .filter(Boolean);
+// The routes are not read from the build: they are the site's, taken from the
+// router through the library the prerender takes them from. A build that
+// lacks one of them fails the route tests.
+const ROUTES = buildRouteList(path.join(ROOT, 'src/router/index.tsx'), path.join(ROOT, 'src'));
 
 if (!HASHED_JS || !HASHED_CSS || !HASHED_WOFF2) {
   console.error('[test-worker] could not locate hashed js/css/woff2 fixtures in dist/');
@@ -284,10 +284,10 @@ async function run() {
     expect(!/^\s*<!doctype/i.test(r.body), 'body is the HTML shell');
   });
 
-  section('2. The route — every page of the build, and the second spellings of its address');
+  section('2. The route — every page of the site, and the second spellings of its address');
 
-  await test(`each of the ${ROUTES.length} routes of the build answers 200 with a document of its own`, async () => {
-    expect(ROUTES.length > 0, 'routes.yaml names no route');
+  await test(`each of the ${ROUTES.length} routes of the site answers 200 with a document of its own`, async () => {
+    expect(ROUTES.length > 0, 'the router names no route');
     const titles = new Set();
     for (const route of ROUTES) {
       const r = await probe(route);

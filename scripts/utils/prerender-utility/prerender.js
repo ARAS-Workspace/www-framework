@@ -18,14 +18,13 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { dirname, join, relative, sep } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import yaml from 'js-yaml';
-import { buildRoutePages } from '../../lib/route-sources.js';
+import { buildRouteList, buildRoutePages } from '../../lib/route-sources.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const PROJECT_ROOT = join(__dirname, '..', '..', '..', '..');
 const DIST_DIR = join(PROJECT_ROOT, 'dist');
 const CONFIG_PATH = join(__dirname, 'config.yaml');
-const ROUTES_PATH = join(PROJECT_ROOT, 'routes.yaml');
 const ROUTER_PATH = join(PROJECT_ROOT, 'src/router/index.tsx');
 const SRC_ROOT = join(PROJECT_ROOT, 'src');
 // The application's server render, built by `npm run build:server`.
@@ -52,7 +51,8 @@ const log = {
 };
 
 /**
- * Load configuration from YAML files
+ * Load the configuration, with the routes of the site: the router's own
+ * list, taken from the library every script reads the router through.
  * @returns {Config}
  */
 function loadConfig() {
@@ -60,12 +60,9 @@ function loadConfig() {
   /** @type {Config} */
   const config = /** @type {Config} */ (yaml.load(configContents));
 
-  const routesContents = readFileSync(ROUTES_PATH, 'utf8');
-  const routesData = /** @type {{ routes?: string[] }} */ (yaml.load(routesContents));
-
   return {
     ...config,
-    routes: routesData.routes || [],
+    routes: buildRouteList(ROUTER_PATH, SRC_ROOT),
   };
 }
 
@@ -345,6 +342,13 @@ async function main() {
   try {
     const config = loadConfig();
     log.info(`Config: ${config.routes.length} routes, ${config.locales.length} locales, ${config.themes.length} themes`);
+
+    // With no route the worker would hold an empty list and the home document
+    // would stay the shell of the client build: the build stops here.
+    if (config.routes.length === 0) {
+      log.error('The router names no route');
+      return false;
+    }
 
     if (!existsSync(DIST_DIR)) {
       log.error('dist/ not found. Run npm run build first');

@@ -79,12 +79,13 @@ function expandContentRoute(rawRoute, componentDir) {
  *
  * A content directory counts only when it holds a `meta.json`, so scaffolding
  * (`_template/`, which lives outside `posts/` anyway) and stray folders never
- * become routes. Expansion has to happen HERE rather than in build_routes.js
- * because four consumers share this map — routes.yaml (prerender),
- * generate-llms.js, build-llms.js and the agentic-data-builder's coordinate
- * resolver, which imports this file dynamically — and all four need the
- * concrete per-post routes and directories. Stripping the segment instead
- * would also collapse `/blog/:slug` onto `/blog` and clobber the index route.
+ * become routes. Expansion has to happen HERE rather than in a consumer
+ * because every consumer shares this map — the prerender and the worker's
+ * contract suite (through `buildRouteList`), generate-llms.js, build-llms.js
+ * and the agentic-data-builder's coordinate resolver, which imports this file
+ * dynamically — and all of them need the concrete per-post routes and
+ * directories. Stripping the segment instead would also collapse
+ * `/blog/:slug` onto `/blog` and clobber the index route.
  *
  * @param {string} routerPath  Absolute path to src/router/index.tsx.
  * @param {string} srcRoot     Absolute path to src/ — `@pages` resolves to
@@ -240,4 +241,33 @@ export function buildRouteMap(routerPath, srcRoot) {
  */
 export function buildRoutePages(routerPath, srcRoot) {
   return readRouter(routerPath, srcRoot).routePage;
+}
+
+/**
+ * Order routes by depth then name: the order the list is handed out in.
+ * @param {Iterable<string>} routes
+ * @returns {string[]}
+ */
+function sortRoutes(routes) {
+  return [...routes].sort((a, b) => {
+    const depthA = (a.match(/\//g) || []).length;
+    const depthB = (b.match(/\//g) || []).length;
+    if (depthA !== depthB) return depthA - depthB;
+    return a.localeCompare(b);
+  });
+}
+
+/**
+ * The routes of the site as a list, ordered by depth then name: what the
+ * prerender renders and writes into the worker and the sitemap, and what the
+ * worker's contract suite asks the build for. A caller reads the router for
+ * itself, so the list is the router's and the posts directory's as they
+ * stand, with no file kept in between.
+ *
+ * @param {string} routerPath  Absolute path to src/router/index.tsx.
+ * @param {string} srcRoot     Absolute path to src/.
+ * @returns {string[]}
+ */
+export function buildRouteList(routerPath, srcRoot) {
+  return sortRoutes(readRouter(routerPath, srcRoot).routeDir.keys());
 }
