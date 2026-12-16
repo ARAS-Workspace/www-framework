@@ -21,8 +21,12 @@ const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 const VALID_THEMES: AppTheme[] = ['white', 'g100'];
 const DEFAULT_THEME: AppTheme = 'white';
 
-export const ThemeProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+export const ThemeProvider: React.FC<{ children: ReactNode; initial?: string }> = ({ children, initial }) => {
   const [theme, setTheme] = useState<AppTheme>(() => {
+    // The theme of the document: the server render names it, and the browser
+    // reads it back from the document it adopts.
+    if (initial && VALID_THEMES.includes(initial as AppTheme)) return initial as AppTheme;
+
     try {
       // 1. URL parameter (pre-rendering control)
       const urlTheme = new URLSearchParams(window.location.search).get('theme');

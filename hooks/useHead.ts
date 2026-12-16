@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { createContext, useContext, useEffect } from 'react';
 
 const MANAGED_ATTR = 'data-head';
 
@@ -15,7 +15,7 @@ interface LinkTag {
   hrefLang?: string;
 }
 
-interface HeadConfig {
+export interface HeadConfig {
   title: string;
   lang?: string;
   meta?: MetaTag[];
@@ -27,7 +27,17 @@ interface HeadConfig {
  * useHead — manages <head> tags with full cleanup on unmount/update.
  * Replaces react-helmet-async with zero dependencies.
  */
+/**
+ * Where a server render leaves the head a page asked for. No effect runs
+ * there, so nothing else would carry it out of the render. The browser
+ * provides none.
+ */
+export const ServerHeadContext = createContext<{ current: HeadConfig | null } | null>(null);
+
 export function useHead(config: HeadConfig) {
+  const serverHead = useContext(ServerHeadContext);
+  if (serverHead) serverHead.current = config;
+
   useEffect(() => {
     const head = document.head;
     const elements: HTMLElement[] = [];

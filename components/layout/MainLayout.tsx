@@ -10,7 +10,7 @@
  * option) any later version. See <https://www.gnu.org/licenses/>.
  */
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Content,
@@ -43,6 +43,9 @@ interface RenderProps {
   onClickSideNavExpand: () => void;
 }
 
+/** A path without its trailing slash, for consistent comparison. */
+const normalize = (pathname: string): string => pathname.replace(/\/$/, '') || '/';
+
 const MainLayout: React.FC = () => {
   const { theme, toggleTheme, isThemeTransitioning } = useTheme();
   const { locale, changeLocale } = useLocale();
@@ -52,8 +55,22 @@ const MainLayout: React.FC = () => {
 
   const navItems = getNavItems(locale);
 
-  // Normalize trailing slash for consistent comparison.
-  const normalizedPath = location.pathname.replace(/\/$/, '') || '/';
+  // The not-found document is one file, served for every missing address,
+  // and the menu in it marks the section of none. On the first render of that
+  // document the menu is drawn from the address it was rendered from (the
+  // prerender writes it on <html>), so what React adopts is what it would
+  // have written. Once mounted, the menu follows the address.
+  const [documentPath, setDocumentPath] = useState<string | null>(() => {
+    if (typeof document === 'undefined') return null;
+    const rendered = document.documentElement.getAttribute('data-route');
+    return rendered !== null && normalize(rendered) !== normalize(location.pathname) ? rendered : null;
+  });
+  useEffect(() => {
+    document.documentElement.removeAttribute('data-route');
+    setDocumentPath(null);
+  }, []);
+
+  const normalizedPath = normalize(documentPath ?? location.pathname);
   const isActive = (href: string) =>
     href === '/'
       ? normalizedPath === '/'

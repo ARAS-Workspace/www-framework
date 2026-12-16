@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { useLocation } from 'react-router-dom';
 import { getSiteConfig } from '@shared/config/seoConfig';
 import { generateTitle, generateUrl, generateImageUrl } from '@shared/utils/seo-utils';
 import { useLocale } from '@shared/hooks';
@@ -34,7 +35,9 @@ const SEO: React.FC<SEOProps> = ({
   const siteConfig = getSiteConfig(locale);
   const finalDescription = description || siteConfig.description;
   const fullTitle = generateTitle(title, locale);
-  const currentPath = path || (typeof window !== 'undefined' ? window.location.pathname : undefined);
+  // The router's address: the same in the server render and in the browser.
+  const { pathname } = useLocation();
+  const currentPath = path || pathname;
   const fullUrl = generateUrl(currentPath, locale);
   const fullImage = generateImageUrl(image, locale);
   const robotsContent = noIndex ? 'noindex, nofollow' : 'index, follow';

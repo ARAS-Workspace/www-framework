@@ -8,7 +8,7 @@ interface LocaleContextValue {
 
 const LocaleContext = createContext<LocaleContextValue | undefined>(undefined);
 
-export const LocaleProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+export const LocaleProvider: React.FC<{ children: ReactNode; initial?: string }> = ({ children, initial }) => {
   const [locale, setLocale] = useState<Locale>(() => {
     // `Object.hasOwn`, not `in`: every candidate below is attacker-supplied, and
     // `in` walks the prototype chain — `?locale=constructor` would be accepted
@@ -16,6 +16,10 @@ export const LocaleProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     // (truthy, so its own fallback never fires) and the first string lookup
     // would take the page down.
     const isKnownLocale = (value: string): boolean => Object.hasOwn(translations, value);
+
+    // The locale of the document: the server render names it, and the browser
+    // reads it back from the document it adopts.
+    if (initial && isKnownLocale(initial)) return initial as Locale;
 
     try {
       // 1. URL parameter (pre-rendering control)
@@ -41,7 +45,7 @@ export const LocaleProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     }
   });
 
-  document.documentElement.lang = locale;
+  if (typeof document !== 'undefined') document.documentElement.lang = locale;
 
   const changeLocale = useCallback((newLocale: Locale) => {
     setLocale(newLocale);

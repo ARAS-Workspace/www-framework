@@ -3,19 +3,15 @@ import { useState, useEffect } from 'react';
 /**
  * useIsClient Hook
  *
- * Returns false during pre-rendering (?__prerendering=true), true in client browser.
- * Used to wrap components that cause hydration mismatches (Mermaid, DinoGame, CodeHighlight).
+ * False in the server render and in the browser's first render, true once the
+ * component has mounted. Wraps what only a browser can draw (Mermaid, DinoGame,
+ * CodeHighlight), so the two renders write the same markup.
  */
 export function useIsClient(): boolean {
   const [isClient, setIsClient] = useState(false);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const isPrerendering = params.get('__prerendering') === 'true';
-
-    if (!isPrerendering) {
-      setIsClient(true);
-    }
+    setIsClient(true);
   }, []);
 
   return isClient;

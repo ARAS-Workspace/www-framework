@@ -21,7 +21,8 @@ const ContentTabs: React.FC<ContentTabsProps> = ({ tabs, contained = true, class
     return null;
   }
 
-  // Prerender: render all tab contents stacked so Playwright captures full content
+  // Server render and first render: every tab's content stacked, so the
+  // document holds all of it
   if (!isClient) {
     return (
       <div className="content-tabs__prerender">
