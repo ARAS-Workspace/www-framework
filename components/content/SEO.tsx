@@ -1,8 +1,7 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useMemo } from 'react';
 import { getSiteConfig } from '@shared/config/seoConfig';
 import { generateTitle, generateUrl, generateImageUrl } from '@shared/utils/seo-utils';
 import { useLocale } from '@shared/hooks';
-import { useSEO } from '@shared/contexts/SEOContext';
 import { useHead } from '@shared/hooks/useHead';
 
 export interface SEOProps {
@@ -31,7 +30,6 @@ const SEO: React.FC<SEOProps> = ({
   schemas: propSchemas = [],
 }) => {
   const { locale } = useLocale();
-  const { updateMetadata } = useSEO();
 
   const siteConfig = getSiteConfig(locale);
   const finalDescription = description || siteConfig.description;
@@ -47,15 +45,6 @@ const SEO: React.FC<SEOProps> = ({
   const localeUrl = (l: 'tr' | 'en') => (l === DEFAULT_LOCALE ? fullUrl : `${fullUrl}?locale=${l}`);
   const canonicalUrl = localeUrl(locale);
   const altOgLocale = getSiteConfig(locale === 'en' ? 'tr' : 'en').locale;
-
-  useEffect(() => {
-    updateMetadata({
-      title: fullTitle,
-      description: finalDescription,
-      path: path || window.location.pathname,
-      locale,
-    });
-  }, [fullTitle, finalDescription, path, locale, updateMetadata]);
 
   const allSchemas = propSchemas;
 
