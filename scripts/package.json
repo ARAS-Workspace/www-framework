@@ -8,13 +8,10 @@
   "dependencies": {
     "@babel/parser": "7.28.6",
     "@babel/traverse": "7.28.6",
-    "@playwright/test": "1.65.2",
     "@resvg/resvg-js": "^2.6.2",
     "dotenv-cli": "8.0.0",
     "js-yaml": "4.3.3",
     "opentype.js": "^2.0.0",
-    "p-limit": "7.2.0",
-    "prettier": "3.8.1",
     "sharp": "0.35.6",
     "wrangler": "4.172.1"
   }
