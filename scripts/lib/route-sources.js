@@ -187,6 +187,12 @@ export function buildRouteMap(routerPath, srcRoot) {
       if (arr?.type !== 'ArrayExpression') return;
       for (const el of arr.elements) if (el?.type === 'ObjectExpression') walk(el, '');
     },
+    // The table as an exported array of its own, apart from the call that
+    // makes the browser's router from it.
+    VariableDeclarator(p) {
+      if (p.node.id?.name !== 'routes' || p.node.init?.type !== 'ArrayExpression') return;
+      for (const el of p.node.init.elements) if (el?.type === 'ObjectExpression') walk(el, '');
+    },
   });
 
   return routeDir;
