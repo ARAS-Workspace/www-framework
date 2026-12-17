@@ -1,0 +1,60 @@
+/*
+ * Copyright (C) 2026 Rıza Emre ARAS <r.emrearas@proton.me>
+ *
+ * This file is part of emrearas.com.
+ *
+ * emrearas.com is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or (at your
+ * option) any later version. See <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * The browser suite: every page of the built site, opened in a browser, with
+ * what goes wrong while it takes its document over followed (hydration.js).
+ *
+ * Like the worker's contract suite it runs against the production artefact,
+ * `wrangler pages dev` over the built `dist/`, the same worker and the same
+ * asset store the deployment uses. Playwright starts that server for the run
+ * and stops it afterwards.
+ *
+ * Usage:
+ *   npm run prod            # the suite tests the build output — build first
+ *   npm run test:browser
+ *
+ * The browser is the headless shell of Chromium, at the build this package's
+ * Playwright names. Once per Playwright version, from tools/scripts/:
+ *   npx playwright install --only-shell chromium
+ */
+
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { defineConfig } from '@playwright/test';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+// A port of its own, so the suite can run beside the worker's contract suite.
+// Overridable for the same reason that one is.
+const PORT = Number(process.env.TEST_BROWSER_PORT) || 8791;
+const BASE = `http://127.0.0.1:${PORT}`;
+
+export default defineConfig({
+  testDir: '.',
+  // Playwright's own records of a run. build/ is ignored by the repository.
+  outputDir: path.join(ROOT, 'build/test-browser'),
+  fullyParallel: true,
+  // A test narrowed with .only would pass a run that skipped the rest.
+  forbidOnly: !!process.env.CI,
+  // On GitHub a failed step is also written onto the run as an annotation.
+  reporter: process.env.CI ? [['list'], ['github']] : 'list',
+  use: { baseURL: BASE },
+  webServer: {
+    command: `tools/scripts/node_modules/.bin/wrangler pages dev dist --port ${PORT} --ip 127.0.0.1`,
+    cwd: ROOT,
+    url: `${BASE}/robots.txt`,
+    // The suite tests the build it started a server for, never one left running.
+    reuseExistingServer: false,
+    // wrangler runs workerd as a child: the whole group is asked to end, so
+    // no stray workerd keeps the port.
+    gracefulShutdown: { signal: 'SIGTERM', timeout: 5000 },
+  },
+});
