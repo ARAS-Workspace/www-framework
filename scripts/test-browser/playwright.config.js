@@ -22,9 +22,19 @@
  *   npm run prod            # the suite tests the build output — build first
  *   npm run test:browser
  *
- * The browser is the headless shell of Chromium, at the build this package's
+ * And once more on a build that carries React's development build, which
+ * says what a production build keeps to itself (hydration.js):
+ *   NODE_ENV=development npm run prod
+ *   npm run test:browser
+ *   npm run prod            # the production build back in dist/
+ *
+ * The browsers are the three engines a visitor may come with: Chromium (its
+ * headless shell), Firefox and WebKit, at the builds this package's
  * Playwright names. Once per Playwright version, from tools/scripts/:
- *   npx playwright install --only-shell chromium
+ *   npx playwright install --only-shell chromium firefox webkit
+ *
+ * One engine alone:
+ *   npm run test:browser -- --project=firefox
  */
 
 import path from 'node:path';
@@ -47,6 +57,14 @@ export default defineConfig({
   // On GitHub a failed step is also written onto the run as an annotation.
   reporter: process.env.CI ? [['list'], ['github']] : 'list',
   use: { baseURL: BASE },
+  // A page that is taken over without a fault in one engine can differ in
+  // another: they do not share the code that reads a document, formats a
+  // date or runs a script.
+  projects: [
+    { name: 'chromium', use: { browserName: 'chromium' } },
+    { name: 'firefox', use: { browserName: 'firefox' } },
+    { name: 'webkit', use: { browserName: 'webkit' } },
+  ],
   webServer: {
     command: `tools/scripts/node_modules/.bin/wrangler pages dev dist --port ${PORT} --ip 127.0.0.1`,
     cwd: ROOT,
