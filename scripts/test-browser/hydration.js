@@ -45,10 +45,14 @@
  *   the page draws an attribute its document holds      silent            held
  *     another value of
  *
- * The last row is the one the suite cannot see: React leaves the served
- * attribute as it is, and says so only in its development build. React has
- * three more codes for a document it gives up on (419, 423, 424). They were
- * not produced here, and are named the same way when they are thrown.
+ * The last row shows nowhere in a production build: React leaves the served
+ * attribute as it is, and says so only in its development build, as a line
+ * on the console. So the suite is run on two builds of the site: the one that
+ * is deployed, and one that carries React's development build
+ * (NODE_ENV=development npm run prod), where that line is one of the errors
+ * the watch follows. React has three more codes for a document it gives up on
+ * (419, 423, 424). They were not produced here, and are named the same way
+ * when they are thrown.
  */
 
 import { readFileSync } from 'node:fs';
@@ -68,6 +72,11 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 const config = yaml.load(readFileSync(path.join(ROOT, 'tools/scripts/utils/prerender-utility/config.yaml'), 'utf8'));
 
 export const ROUTES = buildRouteList(path.join(ROOT, 'src/router/index.tsx'), path.join(ROOT, 'src'));
+// An address no page stands behind, beneath every page. The site answers each
+// of them with the not-found document, which is written once, from an address
+// of its own: what the page draws from the address it is opened at (the mark
+// on a menu, a link) has to agree with that document wherever it is served.
+export const MISSING = ROUTES.map((route) => `${route.replace(/\/$/, '')}/no-page-stands-here`);
 export const LOCALES = config.locales;
 const DEFAULT_LOCALE = config.default_locale;
 // The cookie the worker reads a visitor's language from (_worker.js).
@@ -100,7 +109,11 @@ const BOUNDARY = /^\$[?!~]?$/;
 
 // ── The watch ────────────────────────────────────────────────────────────────
 
-/** @type {WeakMap<object, string[]>} What the pages of the running test wrote or threw, by its TestInfo. */
+/**
+ * What the pages of the running test wrote or threw, and the documents the
+ * walk expects no page behind, by its TestInfo.
+ * @type {WeakMap<object, { errors: string[], missing: Set<string> }>}
+ */
 const heard = new WeakMap();
 
 export const test = base.extend({
@@ -112,12 +125,14 @@ export const test = base.extend({
     async ({ context, baseURL, language }, use, testInfo) => {
       const origin = new URL(baseURL).origin;
       const errors = [];
-      heard.set(testInfo, errors);
+      const missing = new Set();
+      heard.set(testInfo, { errors, missing });
       if (language !== DEFAULT_LOCALE) await context.addCookies([{ name: LOCALE_COOKIE, value: language, url: baseURL }]);
 
       // A run stays on the server it started. What a page asks of another
       // host is refused, and the browser's own line about that is not the
-      // page's error.
+      // page's error. Nor is its line about the status of a document the
+      // walk opened knowing no page stands behind it.
       const refused = new Set();
       await context.route('**/*', (route) => {
         const url = route.request().url();
@@ -128,7 +143,10 @@ export const test = base.extend({
       context.on('page', (page) => {
         page.on('pageerror', (error) => errors.push(`thrown: ${named(error.message)}`));
         page.on('console', (message) => {
-          if (message.type() === 'error' && !refused.has(message.location().url)) errors.push(`written: ${named(message.text())}`);
+          if (message.type() !== 'error') return;
+          const about = message.location().url;
+          if (refused.has(about) || (missing.has(about) && message.text().startsWith('Failed to load resource'))) return;
+          errors.push(`written: ${named(message.text())}`);
         });
       });
 
@@ -142,14 +160,21 @@ export const test = base.extend({
  * Open a page at its address, wait until it has gone quiet, and say what went
  * wrong while it took its document over. An empty answer is a page that
  * adopted its document as it was served.
+ *
+ * A page answers 200. An address no page stands behind answers 404 with the
+ * not-found document, which is taken over like any other: `answers` says
+ * which of the two the address is.
  * @param {import('@playwright/test').Page} page
  * @param {string} address
+ * @param {{ answers?: number }} [expected]
  * @returns {Promise<string[]>}
  */
-export async function takenOver(page, address) {
-  const errors = heard.get(base.info());
+export async function takenOver(page, address, { answers = 200 } = {}) {
+  const { errors, missing } = heard.get(base.info());
   // The document as served, read apart from the page.
-  const served = (await (await page.request.get(address)).text()).match(/<!--\$[?!~]?-->/g)?.length ?? 0;
+  const response = await page.request.get(address);
+  const served = (await response.text()).match(/<!--\$[?!~]?-->/g)?.length ?? 0;
+  if (answers === 404) missing.add(response.url());
 
   await page.goto(address);
   await page.waitForLoadState('networkidle');
@@ -162,6 +187,7 @@ export async function takenOver(page, address) {
   }, BOUNDARY.source);
 
   const found = [...errors];
+  if (response.status() !== answers) found.push(`answered ${response.status()}: the address was expected to answer ${answers}`);
   if (held < served) found.push(`drawn again: React holds ${held} of the ${served} parts the document was served with`);
   return found;
 }
