@@ -10,9 +10,9 @@
  * option) any later version. See <https://www.gnu.org/licenses/>.
  */
 
-import { getSiteConfig, type SiteConfig } from '@shared/config/seoConfig';
+import { getSiteConfig, type SiteConfig } from './seoConfig';
 import type { Locale } from '@shared/translations';
-import { toISO } from './date-helpers';
+import { toISO } from '@shared/utils/date-helpers';
 
 // ============================================================================
 // Helpers

@@ -16,11 +16,9 @@ import { Grid, Column, Tag, Button } from '@carbon/react';
 import { Calendar, UserAvatar, ArrowLeft } from '@carbon/icons-react';
 
 import { useLocale } from '@shared/hooks';
-import { getSiteConfig } from '@shared/config/seoConfig';
-import SEO from '@shared/components/content/SEO';
+import { SEO, coverPath, createBlogPostingSchema, getSiteConfig, type BlogPostMeta } from '@shared/seo';
 import MDXPageRenderer from '@shared/components/content/MDXPageRenderer';
 import LoadingSpinner from '@shared/components/ui/LoadingSpinner';
-import { coverPath, createBlogPostingSchema, type BlogPostMeta } from '@shared/utils/schema-helpers';
 import { toISO } from '@shared/utils/date-helpers';
 import { formatBlogDate } from './blog-helpers';
 import { getBlogStrings } from './blog-i18n';

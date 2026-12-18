@@ -1,4 +1,4 @@
-import { getSiteConfig } from '@shared/config/seoConfig';
+import { getSiteConfig } from './seoConfig';
 
 export const generateTitle = (pageTitle?: string, locale: 'tr' | 'en' = 'en'): string => {
   const siteConfig = getSiteConfig(locale);

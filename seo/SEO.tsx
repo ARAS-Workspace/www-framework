@@ -1,9 +1,9 @@
 import React, { useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
-import { getSiteConfig } from '@shared/config/seoConfig';
-import { generateTitle, generateUrl, generateImageUrl } from '@shared/utils/seo-utils';
+import { getSiteConfig } from './seoConfig';
+import { generateTitle, generateUrl, generateImageUrl } from './seo-utils';
 import { useLocale } from '@shared/hooks';
-import { useHead } from '@shared/hooks/useHead';
+import { useHead } from './useHead';
 
 export interface SEOProps {
   title?: string;

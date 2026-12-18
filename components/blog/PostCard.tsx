@@ -16,7 +16,7 @@ import { Tag } from '@carbon/react';
 import { Calendar, ArrowRight } from '@carbon/icons-react';
 
 import { useLocale } from '@shared/hooks';
-import type { BlogPostMeta } from '@shared/utils/schema-helpers';
+import type { BlogPostMeta } from '@shared/seo';
 import { toISO } from '@shared/utils/date-helpers';
 import { formatBlogDate } from './blog-helpers';
 import { getBlogStrings } from './blog-i18n';

@@ -4,7 +4,7 @@ import { Button } from '@carbon/react';
 import { ArrowLeft, WarningAlt } from '@carbon/icons-react';
 import { useLocale } from '@shared/hooks';
 import { translate } from '@shared/translations';
-import SEO from '@shared/components/content/SEO';
+import { SEO } from '@shared/seo';
 import './styles/common.scss';
 
 interface NotFoundPageProps {
