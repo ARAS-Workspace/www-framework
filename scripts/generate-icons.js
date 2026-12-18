@@ -34,7 +34,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const PUBLIC = path.join(ROOT, 'public');
 const ICONS = path.join(PUBLIC, 'assets', 'icons');
 const MASTER = path.join(PUBLIC, 'favicon.svg');
-const SIGNATURE = path.join(ROOT, 'src/pages/home/components/assets/SignatureComponent/signature.svg');
+const SIGNATURE = path.join(ROOT, 'src/pages/home/components/SignatureComponent/signature.svg');
 const log = (m) => console.log(`[icons] ${m}`);
 
 const TRANSPARENT = { r: 0, g: 0, b: 0, alpha: 0 };
