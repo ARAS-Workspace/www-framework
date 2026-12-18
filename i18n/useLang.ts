@@ -1,5 +1,5 @@
 import { useLocale } from './useLocale';
-import type { Locale } from './translations';
+import type { Locale } from './locale';
 
 /**
  * The one wire from the language of the context to a unit's own text.

@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useCallback, useMemo, ReactNode } from 'react';
-import type { Locale } from './translations';
+import type { Locale } from './locale';
 
 interface LocaleContextValue {
   locale: Locale;

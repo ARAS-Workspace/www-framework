@@ -1,5 +1,5 @@
 import React from 'react';
-import type { Locale } from './translations';
+import type { Locale } from './locale';
 import en from './lang/en.json';
 import tr from './lang/tr.json';
 
