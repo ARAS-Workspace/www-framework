@@ -30,7 +30,7 @@ import { AI_WORKER_ENDPOINT, AI_WORKER_ROUTES, TURNSTILE_SITE_KEY, isAiChatConfi
 import { clearSession, millisecondsUntilExpiry, readSession, writeSession } from './session';
 import { loadTurnstile } from './turnstile';
 import { usePersistedChatHistory, type ApiMessage } from './usePersistedChatHistory';
-import './styles/AIChatAssistant.scss';
+import './AIChatAssistant.scss';
 
 /** The widget's own name for each Carbon theme. */
 const CARBON_THEME: Record<AppTheme, CarbonTheme> = {
