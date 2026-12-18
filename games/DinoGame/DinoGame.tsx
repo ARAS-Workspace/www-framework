@@ -3,11 +3,16 @@ import { Grid, Column } from '@carbon/react';
 import { GameEngine, type GameRenderState } from './engine/GameEngine';
 import { GameState } from './types';
 import { useKeyboardInput } from './useKeyboardInput';
-import { useLocale, translate } from '@shared/i18n';
+import { useLang } from '@shared/i18n';
 import { getThemeIcons, getVariantCounts } from './themes/iconMap';
 import type { ThemeName } from './themes/types';
 import { GAME_AREA, LOOP } from './constants';
+import en from './lang/en.json';
+import tr from './lang/tr.json';
 import './DinoGame.scss';
+
+// The text of the game: one file for each language, read through useLang.
+const lang = { en, tr };
 
 export interface DinoGameProps {
   theme?: ThemeName;
@@ -17,17 +22,16 @@ const DinoGame: React.FC<DinoGameProps> = ({ theme = 'error' }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [gameEngine, setGameEngine] = useState<GameEngine | null>(null);
   const [renderState, setRenderState] = useState<GameRenderState | null>(null);
-  const { locale } = useLocale();
-  const t = translate(locale);
+  const t = useLang(lang);
   const themeIcons = useMemo(() => getThemeIcons(theme), [theme]);
   const variantCounts = useMemo(() => getVariantCounts(themeIcons), [themeIcons]);
 
   const messages = useMemo(
     () => ({
-      startMessage: t.dinoGame.startMessage,
-      gameOver: t.dinoGame.gameOver,
-      restartMessage: t.dinoGame.restartMessage,
-      score: t.dinoGame.score,
+      startMessage: t.startMessage,
+      gameOver: t.gameOver,
+      restartMessage: t.restartMessage,
+      score: t.score,
     }),
     [t]
   );

@@ -1,8 +1,2 @@
 {
-  "dinoGame": {
-    "startMessage": "Başlamak için tıkla veya Yukarı ok tuşu",
-    "gameOver": "Oyun Bitti",
-    "restartMessage": "Tekrar denemek için tıkla",
-    "score": "Puan"
-  }
 }
