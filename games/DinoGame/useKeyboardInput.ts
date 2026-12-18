@@ -1,6 +1,6 @@
 import { useEffect, useState, RefObject } from 'react';
-import type { GameEngine } from '../engine/GameEngine';
-import { GameState } from '../types';
+import type { GameEngine } from './engine/GameEngine';
+import { GameState } from './types';
 
 export function useKeyboardInput(
   gameEngine: GameEngine | null,

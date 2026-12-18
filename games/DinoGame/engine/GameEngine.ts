@@ -4,7 +4,7 @@ import { GAME_AREA, CLOUD, GAME_CONFIG, OBSTACLE } from '../constants';
 import { Dino } from './Dino';
 import { Obstacle } from './Obstacle';
 import { Cloud } from './Cloud';
-import { checkCollision, randomRange } from '../utils/collision';
+import { checkCollision, randomRange } from './collision';
 
 export interface GameRenderState {
   state: GameState;

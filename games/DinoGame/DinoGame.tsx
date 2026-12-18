@@ -2,12 +2,12 @@ import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { Grid, Column } from '@carbon/react';
 import { GameEngine, type GameRenderState } from './engine/GameEngine';
 import { GameState } from './types';
-import { useKeyboardInput } from './hooks/useKeyboardInput';
+import { useKeyboardInput } from './useKeyboardInput';
 import { useLocale, translate } from '@shared/i18n';
-import { getThemeIcons, getVariantCounts } from './assets/themes/iconMap';
-import type { ThemeName } from './assets/themes';
+import { getThemeIcons, getVariantCounts } from './themes/iconMap';
+import type { ThemeName } from './themes/types';
 import { GAME_AREA, LOOP } from './constants';
-import './styles/DinoGame.scss';
+import './DinoGame.scss';
 
 export interface DinoGameProps {
   theme?: ThemeName;
