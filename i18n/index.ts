@@ -7,5 +7,6 @@
  */
 export { LocaleProvider, useLocale } from './useLocale';
 export { useLang } from './useLang';
+export { fill } from './fill';
 export { translate, type Locale } from './translations';
 export { FlagIcon } from './FlagIcon';

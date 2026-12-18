@@ -15,12 +15,16 @@ import { Link } from 'react-router-dom';
 import { Tag } from '@carbon/react';
 import { Calendar, ArrowRight } from '@carbon/icons-react';
 
-import { useLocale } from '@shared/i18n';
+import { useLocale, useLang } from '@shared/i18n';
 import type { BlogPostMeta } from '../blog-types';
 import { toISO } from '@shared/lib/date-helpers';
 import { formatBlogDate } from '../blog-helpers';
-import { getBlogStrings } from '../blog-i18n';
+import en from './lang/en.json';
+import tr from './lang/tr.json';
 import './PostCard.scss';
+
+// The text of the card: one file for each language, read through useLang.
+const lang = { en, tr };
 
 export interface PostCardProps {
   meta: BlogPostMeta;
@@ -28,7 +32,7 @@ export interface PostCardProps {
 
 const PostCard: React.FC<PostCardProps> = ({ meta }) => {
   const { locale } = useLocale();
-  const s = getBlogStrings(locale);
+  const s = useLang(lang);
   const seo = meta.seo[locale] ?? meta.seo.tr;
 
   return (

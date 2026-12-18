@@ -15,16 +15,20 @@ import { useNavigate } from 'react-router-dom';
 import { Grid, Column, Tag, Button } from '@carbon/react';
 import { Calendar, UserAvatar, ArrowLeft } from '@carbon/icons-react';
 
-import { useLocale } from '@shared/i18n';
+import { useLocale, useLang } from '@shared/i18n';
 import { SEO, useSiteConfig, type Schema } from '@shared/seo';
 import { MDXPageRenderer } from '@shared/mdx';
 import { LoadingSpinner } from '@shared/ui/LoadingSpinner';
 import { toISO } from '@shared/lib/date-helpers';
 import { formatBlogDate } from '../blog-helpers';
-import { getBlogStrings } from '../blog-i18n';
 import { coverPath, type BlogPostMeta } from '../blog-types';
 import { getPostBody } from '../posts';
+import en from './lang/en.json';
+import tr from './lang/tr.json';
 import './BlogPost.scss';
+
+// The text of the post's frame: one file for each language, read through useLang.
+const lang = { en, tr };
 
 export interface BlogPostProps {
   meta: BlogPostMeta;
@@ -36,7 +40,7 @@ const BlogPost: React.FC<BlogPostProps> = ({ meta, schemas }) => {
   const { locale } = useLocale();
   const navigate = useNavigate();
   const site = useSiteConfig(locale);
-  const s = getBlogStrings(locale);
+  const s = useLang(lang);
   const seo = meta.seo[locale] ?? meta.seo.tr;
   const Body = getPostBody(meta.slug, locale);
 
