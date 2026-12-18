@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Button } from '@carbon/react';
 import { ArrowLeft, ErrorFilled } from '@carbon/icons-react';
 import { useLocale, translate } from '@shared/i18n';
-import './styles/common.scss';
+import '../common.scss';
 
 const ServerErrorPage: React.FC = () => {
   const navigate = useNavigate();

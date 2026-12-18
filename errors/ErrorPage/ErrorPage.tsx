@@ -1,9 +1,9 @@
 import React from 'react';
 import { useRouteError, isRouteErrorResponse } from 'react-router-dom';
 
-import NotFoundPage from './NotFoundPage';
-import ServerErrorPage from './ServerErrorPage';
-import GenericErrorPage from './GenericErrorPage';
+import { NotFoundPage } from '../NotFoundPage';
+import { ServerErrorPage } from '../ServerErrorPage';
+import { GenericErrorPage } from '../GenericErrorPage';
 
 const ErrorPage: React.FC = () => {
   const error = useRouteError();
