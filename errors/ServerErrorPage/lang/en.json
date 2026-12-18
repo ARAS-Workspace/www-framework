@@ -1,0 +1,7 @@
+{
+  "code": "503",
+  "title": "Service Unavailable",
+  "description": "The server is temporarily unavailable. Please try again later.",
+  "backHome": "Home",
+  "reload": "Reload"
+}

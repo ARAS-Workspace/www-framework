@@ -1,0 +1,7 @@
+{
+  "code": "503",
+  "title": "Hizmet Kullanılamıyor",
+  "description": "Sunucu geçici olarak kullanılamıyor. Lütfen daha sonra tekrar deneyin.",
+  "backHome": "Anasayfa",
+  "reload": "Yenile"
+}

@@ -2,9 +2,14 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@carbon/react';
 import { ArrowLeft, WarningAlt } from '@carbon/icons-react';
-import { useLocale, translate } from '@shared/i18n';
+import { useLang } from '@shared/i18n';
 import { SEO } from '@shared/seo';
+import en from './lang/en.json';
+import tr from './lang/tr.json';
 import '../common.scss';
+
+// The text of the page: one file for each language, read through useLang.
+const lang = { en, tr };
 
 interface NotFoundPageProps {
   /**
@@ -21,25 +26,24 @@ interface NotFoundPageProps {
  */
 const NotFoundPage: React.FC<NotFoundPageProps> = ({ standalone = false }) => {
   const navigate = useNavigate();
-  const { locale } = useLocale();
-  const t = translate(locale);
+  const t = useLang(lang);
 
   return (
     <div className={standalone ? 'error-page-container' : 'error-page-section'}>
-      <SEO title={t.errorPages.notFound.title} description={t.errorPages.notFound.description} noIndex />
+      <SEO title={t.title} description={t.description} noIndex />
       <div className="error-page-content">
         <div className="error-icon-wrapper">
           <WarningAlt className="error-icon" />
         </div>
-        <h1 className="error-code">{t.errorPages.notFound.code}</h1>
-        <h2 className="error-title">{t.errorPages.notFound.title}</h2>
-        <p className="error-description">{t.errorPages.notFound.description}</p>
+        <h1 className="error-code">{t.code}</h1>
+        <h2 className="error-title">{t.title}</h2>
+        <p className="error-description">{t.description}</p>
         <div className="error-actions">
           <Button renderIcon={ArrowLeft} onClick={() => navigate('/')} size="lg">
-            {t.errorPages.notFound.backHome}
+            {t.backHome}
           </Button>
           <Button kind="ghost" onClick={() => navigate(-1)} size="lg">
-            {t.errorPages.notFound.goBack}
+            {t.goBack}
           </Button>
         </div>
       </div>

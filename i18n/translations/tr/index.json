@@ -37,28 +37,6 @@
     },
     "privacy": "AI Gizlilik Bildirimi"
   },
-  "errorPages": {
-    "notFound": {
-      "code": "404",
-      "title": "Sayfa Bulunamadı",
-      "description": "Aradığınız sayfa mevcut değil veya taşınmış olabilir.",
-      "backHome": "Anasayfa",
-      "goBack": "Geri Dön"
-    },
-    "serverError": {
-      "code": "503",
-      "title": "Hizmet Kullanılamıyor",
-      "description": "Sunucu geçici olarak kullanılamıyor. Lütfen daha sonra tekrar deneyin.",
-      "backHome": "Anasayfa",
-      "reload": "Yenile"
-    },
-    "generic": {
-      "code": "Hata",
-      "title": "Bir şeyler ters gitti",
-      "defaultMessage": "Beklenmeyen bir hata oluştu.",
-      "technicalDetails": "Teknik Detaylar"
-    }
-  },
   "mermaid": {
     "loading": {
       "title": "Diyagram Yükleniyor",

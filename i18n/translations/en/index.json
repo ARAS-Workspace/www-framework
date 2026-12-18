@@ -37,28 +37,6 @@
     },
     "privacy": "AI Privacy Notice"
   },
-  "errorPages": {
-    "notFound": {
-      "code": "404",
-      "title": "Page Not Found",
-      "description": "The page you are looking for does not exist or may have been moved.",
-      "backHome": "Home",
-      "goBack": "Go Back"
-    },
-    "serverError": {
-      "code": "503",
-      "title": "Service Unavailable",
-      "description": "The server is temporarily unavailable. Please try again later.",
-      "backHome": "Home",
-      "reload": "Reload"
-    },
-    "generic": {
-      "code": "Error",
-      "title": "Something went wrong",
-      "defaultMessage": "An unexpected error occurred.",
-      "technicalDetails": "Technical Details"
-    }
-  },
   "mermaid": {
     "loading": { "title": "Loading Diagram", "subtitle": "Please wait..." },
     "error": {
