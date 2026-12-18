@@ -3,14 +3,6 @@
     "nativeName": "English",
     "flag": "/assets/flags/en.svg"
   },
-  "header": {
-    "appName": "Rıza Emre ARAS",
-    "darkMode": "Dark mode",
-    "lightMode": "Light mode"
-  },
-  "language": {
-    "switchTo": "Türkçe"
-  },
   "pgp": {
     "label": "PGP",
     "aria": "Show PGP public key",
@@ -30,12 +22,6 @@
     "gameOver": "Game Over",
     "restartMessage": "Click to try again",
     "score": "Score"
-  },
-  "footer": {
-    "copyright": {
-      "text": "© 2026 Rıza Emre ARAS — All rights reserved."
-    },
-    "privacy": "AI Privacy Notice"
   },
   "aiChat": {
     "header": {

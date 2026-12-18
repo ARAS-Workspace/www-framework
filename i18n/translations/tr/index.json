@@ -3,14 +3,6 @@
     "nativeName": "Türkçe",
     "flag": "/assets/flags/tr.svg"
   },
-  "header": {
-    "appName": "Rıza Emre ARAS",
-    "darkMode": "Koyu tema",
-    "lightMode": "Açık tema"
-  },
-  "language": {
-    "switchTo": "English"
-  },
   "pgp": {
     "label": "PGP",
     "aria": "PGP genel anahtarını göster",
@@ -30,12 +22,6 @@
     "gameOver": "Oyun Bitti",
     "restartMessage": "Tekrar denemek için tıkla",
     "score": "Puan"
-  },
-  "footer": {
-    "copyright": {
-      "text": "© 2026 Rıza Emre ARAS — Tüm hakları saklıdır."
-    },
-    "privacy": "AI Gizlilik Bildirimi"
   },
   "aiChat": {
     "header": {
