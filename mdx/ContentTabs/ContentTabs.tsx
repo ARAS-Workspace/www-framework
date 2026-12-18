@@ -1,7 +1,7 @@
 import React from 'react';
 import { Tabs, TabList, Tab, TabPanels, TabPanel } from '@carbon/react';
 import { useIsClient } from '@shared/lib/useIsClient';
-import './styles/ContentTabs.scss';
+import './ContentTabs.scss';
 
 interface TabItem {
   label: string;

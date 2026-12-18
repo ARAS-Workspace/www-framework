@@ -17,7 +17,7 @@ import { Calendar, UserAvatar, ArrowLeft } from '@carbon/icons-react';
 
 import { useLocale, useLang } from '@shared/i18n';
 import { SEO, useSiteConfig, type Schema } from '@shared/seo';
-import { MDXPageRenderer } from '@shared/mdx';
+import { MDXPageRenderer } from '@shared/mdx/MDXPageRenderer';
 import { LoadingSpinner } from '@shared/ui/LoadingSpinner';
 import { toISO } from '@shared/lib/date-helpers';
 import { formatBlogDate } from '../blog-helpers';

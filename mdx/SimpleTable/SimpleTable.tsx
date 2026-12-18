@@ -9,7 +9,7 @@ import {
   TableHeader,
   TableRow,
 } from '@carbon/react';
-import './styles/SimpleTable.scss';
+import './SimpleTable.scss';
 
 interface SimpleTableProps {
   children: React.ReactNode;

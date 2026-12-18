@@ -1,7 +1,7 @@
 import { CodeSnippet } from '@carbon/react';
-import CodeHighlight from './CodeHighlight';
-import SimpleTable from './SimpleTable';
-import Figure from './Figure';
+import { CodeHighlight } from '../CodeHighlight';
+import { SimpleTable } from '../SimpleTable';
+import { Figure } from '../Figure';
 
 // noinspection JSUnusedGlobalSymbols
 export const components = {

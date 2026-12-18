@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { SkeletonPlaceholder } from '@carbon/react';
 import { useIsClient } from '@shared/lib/useIsClient';
-import './styles/Figure.scss';
+import './Figure.scss';
 
 interface FigureProps {
   src: string;

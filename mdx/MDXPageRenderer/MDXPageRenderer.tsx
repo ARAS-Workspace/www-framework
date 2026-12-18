@@ -1,7 +1,7 @@
 import React from 'react';
 import { Grid, Column } from '@carbon/react';
 import MDXProvider from './MDXProvider';
-import './styles/MDXContent.scss';
+import './MDXContent.scss';
 
 interface MDXPageRendererProps {
   content: React.ComponentType;
