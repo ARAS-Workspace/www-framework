@@ -16,20 +16,23 @@ import { Grid, Column, Tag, Button } from '@carbon/react';
 import { Calendar, UserAvatar, ArrowLeft } from '@carbon/icons-react';
 
 import { useLocale } from '@shared/hooks';
-import { SEO, coverPath, createBlogPostingSchema, getSiteConfig, type BlogPostMeta } from '@shared/seo';
+import { SEO, getSiteConfig, type Schema } from '@shared/seo';
 import MDXPageRenderer from '@shared/components/content/MDXPageRenderer';
 import LoadingSpinner from '@shared/components/ui/LoadingSpinner';
 import { toISO } from '@shared/utils/date-helpers';
 import { formatBlogDate } from './blog-helpers';
 import { getBlogStrings } from './blog-i18n';
+import { coverPath, type BlogPostMeta } from './blog-types';
 import { getPostBody } from './posts';
 import './styles/BlogPost.scss';
 
 export interface BlogPostProps {
   meta: BlogPostMeta;
+  /** The structured data of the post. The site writes its own, and the page hands it over. */
+  schemas?: readonly Schema[];
 }
 
-const BlogPost: React.FC<BlogPostProps> = ({ meta }) => {
+const BlogPost: React.FC<BlogPostProps> = ({ meta, schemas }) => {
   const { locale } = useLocale();
   const navigate = useNavigate();
   const s = getBlogStrings(locale);
@@ -47,7 +50,7 @@ const BlogPost: React.FC<BlogPostProps> = ({ meta }) => {
         description={seo.description}
         path={`/blog/${meta.slug}`}
         image={coverPath(meta, locale)}
-        schemas={[createBlogPostingSchema(meta, locale)]}
+        schemas={schemas}
       />
 
       <article className="blog-post">

@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 import { getSiteConfig } from './seoConfig';
 import { generateTitle, generateUrl, generateImageUrl } from './seo-utils';
+import { createSchemaContext, resolveSchemas, type Schema } from './schema';
 import { useLocale } from '@shared/hooks';
 import { useHead } from './useHead';
 
@@ -12,7 +13,8 @@ export interface SEOProps {
   path?: string;
   type?: 'website' | 'article';
   noIndex?: boolean;
-  schemas?: any[];
+  /** The structured data of the page: schemas, each built from the context `SEO` makes. */
+  schemas?: readonly Schema[];
 }
 
 // The bare URL serves the default locale; other locales live behind
@@ -49,7 +51,12 @@ const SEO: React.FC<SEOProps> = ({
   const canonicalUrl = localeUrl(locale);
   const altOgLocale = getSiteConfig(locale === 'en' ? 'tr' : 'en').locale;
 
-  const allSchemas = propSchemas;
+  // The page hands over schemas, not finished nodes: each is built here,
+  // from the language of the page and the identity of the site.
+  const allSchemas = useMemo(
+    () => resolveSchemas(propSchemas, createSchemaContext(siteConfig, locale)),
+    [propSchemas, siteConfig, locale]
+  );
 
   // A page that asks to stay unindexed names no address of its own: no
   // og:url, no twitter:url, and below no canonical and no hreflang. The

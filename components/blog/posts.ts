@@ -27,7 +27,7 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 
 import type { Locale } from '@shared/translations';
-import type { BlogPostFile, BlogPostMeta } from '@shared/seo';
+import type { BlogPostFile, BlogPostMeta } from './blog-types';
 import { byCreatedDesc } from './blog-helpers';
 
 // Metadata is eager: it is small, and the listing page needs every post's

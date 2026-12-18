@@ -8,12 +8,4 @@
 export { default as SEO } from './SEO';
 export { ServerHeadContext, type HeadConfig } from './useHead';
 export { getSiteConfig } from './seoConfig';
-export {
-  coverPath,
-  createBlogPostingSchema,
-  createBlogSchema,
-  createPersonSchema,
-  createProfilePageSchema,
-  type BlogPostFile,
-  type BlogPostMeta,
-} from './schema-helpers';
+export type { Schema } from './schema';
