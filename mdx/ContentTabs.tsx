@@ -1,6 +1,6 @@
 import React from 'react';
 import { Tabs, TabList, Tab, TabPanels, TabPanel } from '@carbon/react';
-import { useIsClient } from '@shared/hooks/useIsClient';
+import { useIsClient } from '@shared/lib/useIsClient';
 import './styles/ContentTabs.scss';
 
 interface TabItem {

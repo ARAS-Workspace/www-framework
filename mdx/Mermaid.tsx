@@ -13,8 +13,8 @@ import {
 import mermaid from 'mermaid';
 import { useLocale, translate } from '@shared/i18n';
 import { isLightTheme } from '@shared/theme';
-import { useIsClient } from '@shared/hooks/useIsClient';
-import LoadingSpinner from '@shared/components/ui/LoadingSpinner';
+import { useIsClient } from '@shared/lib/useIsClient';
+import { LoadingSpinner } from '@shared/ui';
 import './styles/Mermaid.scss';
 
 interface MermaidProps {

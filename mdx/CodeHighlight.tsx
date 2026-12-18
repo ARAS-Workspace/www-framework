@@ -1,7 +1,7 @@
 import React, { useEffect, useState, lazy, Suspense } from 'react';
 import { createHighlighter, type Highlighter } from 'shiki';
 import { SkeletonPlaceholder } from '@carbon/react';
-import { useIsClient } from '@shared/hooks/useIsClient';
+import { useIsClient } from '@shared/lib/useIsClient';
 import { isLightTheme } from '@shared/theme';
 import './styles/CodeHighlight.scss';
 

@@ -1,7 +1,7 @@
 import React, { lazy, Suspense } from 'react';
 import type { DinoGameProps } from './DinoGame';
-import LoadingSpinner from '@shared/components/ui/LoadingSpinner';
-import { useIsClient } from '@shared/hooks/useIsClient';
+import { LoadingSpinner } from '@shared/ui';
+import { useIsClient } from '@shared/lib/useIsClient';
 
 // Real chunk split — DinoGame + engine are NOT in the initial bundle
 const DinoGameLazy = lazy(() => import('./DinoGame'));

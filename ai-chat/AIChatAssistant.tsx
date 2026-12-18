@@ -22,7 +22,7 @@ import type {
 import type { DeepPartial } from '@carbon/ai-chat';
 import { InlineNotification, SkeletonPlaceholder } from '@carbon/react';
 
-import { useIsClient } from '@shared/hooks/useIsClient';
+import { useIsClient } from '@shared/lib/useIsClient';
 import { useLocale, translate } from '@shared/i18n';
 import { isLightTheme, useTheme, type AppTheme } from '@shared/theme';
 

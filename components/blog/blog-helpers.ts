@@ -10,7 +10,7 @@
  * option) any later version. See <https://www.gnu.org/licenses/>.
  */
 
-import { toISO } from '@shared/utils/date-helpers';
+import { toISO } from '@shared/lib/date-helpers';
 import type { Locale } from '@shared/i18n';
 
 const INTL_LOCALE: Record<Locale, string> = { tr: 'tr-TR', en: 'en-US' };
