@@ -11,8 +11,8 @@ import {
   Restart,
 } from '@carbon/icons-react';
 import mermaid from 'mermaid';
-import { isLightTheme, useLocale } from '@shared/hooks';
-import { translate } from '@shared/translations';
+import { useLocale, translate } from '@shared/i18n';
+import { isLightTheme } from '@shared/theme';
 import { useIsClient } from '@shared/hooks/useIsClient';
 import LoadingSpinner from '@shared/components/ui/LoadingSpinner';
 import './styles/Mermaid.scss';

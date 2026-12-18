@@ -1,4 +1,4 @@
-import type { Locale } from '@shared/translations';
+import type { Locale } from '@shared/i18n';
 import type { SiteConfig } from './seoConfig';
 
 /** One node of structured data (JSON-LD), as a plain object. */

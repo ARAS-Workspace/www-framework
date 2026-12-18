@@ -26,7 +26,7 @@
 
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 
-import type { Locale } from '@shared/translations';
+import type { Locale } from '@shared/i18n';
 import type { BlogPostFile, BlogPostMeta } from './blog-types';
 import { byCreatedDesc } from './blog-helpers';
 

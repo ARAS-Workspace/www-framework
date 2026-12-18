@@ -1,5 +1,5 @@
 import React, { createContext, useContext, type ReactNode } from 'react';
-import type { Locale } from '@shared/translations';
+import type { Locale } from '@shared/i18n';
 
 export interface SiteConfig {
   name: string;

@@ -2,8 +2,7 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@carbon/react';
 import { ArrowLeft, WarningAlt } from '@carbon/icons-react';
-import { useLocale } from '@shared/hooks';
-import { translate } from '@shared/translations';
+import { useLocale, translate } from '@shared/i18n';
 import { SEO } from '@shared/seo';
 import './styles/common.scss';
 

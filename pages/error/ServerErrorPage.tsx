@@ -2,8 +2,7 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@carbon/react';
 import { ArrowLeft, ErrorFilled } from '@carbon/icons-react';
-import { useLocale } from '@shared/hooks';
-import { translate } from '@shared/translations';
+import { useLocale, translate } from '@shared/i18n';
 import './styles/common.scss';
 
 const ServerErrorPage: React.FC = () => {

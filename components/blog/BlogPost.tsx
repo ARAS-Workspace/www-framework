@@ -15,7 +15,7 @@ import { useNavigate } from 'react-router-dom';
 import { Grid, Column, Tag, Button } from '@carbon/react';
 import { Calendar, UserAvatar, ArrowLeft } from '@carbon/icons-react';
 
-import { useLocale } from '@shared/hooks';
+import { useLocale } from '@shared/i18n';
 import { SEO, useSiteConfig, type Schema } from '@shared/seo';
 import MDXPageRenderer from '@shared/components/content/MDXPageRenderer';
 import LoadingSpinner from '@shared/components/ui/LoadingSpinner';

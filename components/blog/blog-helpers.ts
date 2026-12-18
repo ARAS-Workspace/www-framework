@@ -11,7 +11,7 @@
  */
 
 import { toISO } from '@shared/utils/date-helpers';
-import type { Locale } from '@shared/translations';
+import type { Locale } from '@shared/i18n';
 
 const INTL_LOCALE: Record<Locale, string> = { tr: 'tr-TR', en: 'en-US' };
 

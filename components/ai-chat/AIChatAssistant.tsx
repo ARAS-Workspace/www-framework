@@ -23,9 +23,9 @@ import type { DeepPartial } from '@carbon/ai-chat';
 import { InlineNotification, SkeletonPlaceholder } from '@carbon/react';
 
 import { useIsClient } from '@shared/hooks/useIsClient';
-import { isLightTheme, useLocale, useTheme, usePersistedChatHistory } from '@shared/hooks';
-import type { ApiMessage, AppTheme } from '@shared/hooks';
-import { translate } from '@shared/translations';
+import { useLocale, translate } from '@shared/i18n';
+import { isLightTheme, useTheme, type AppTheme } from '@shared/theme';
+import { usePersistedChatHistory, type ApiMessage } from '@shared/hooks';
 
 import { AI_WORKER_ENDPOINT, AI_WORKER_ROUTES, TURNSTILE_SITE_KEY, isAiChatConfigured } from './config';
 import { clearSession, millisecondsUntilExpiry, readSession, writeSession } from './session';

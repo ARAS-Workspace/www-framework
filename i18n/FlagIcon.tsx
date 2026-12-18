@@ -1,5 +1,5 @@
 import React from 'react';
-import { translate, type Locale } from '@shared/translations';
+import { translate, type Locale } from './translations';
 
 interface FlagIconProps {
   locale: Locale;

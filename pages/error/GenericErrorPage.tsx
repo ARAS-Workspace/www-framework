@@ -1,7 +1,6 @@
 import React from 'react';
 import { MisuseOutline } from '@carbon/icons-react';
-import { useLocale } from '@shared/hooks';
-import { translate } from '@shared/translations';
+import { useLocale, translate } from '@shared/i18n';
 import './styles/common.scss';
 
 interface GenericErrorPageProps {

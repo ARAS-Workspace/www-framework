@@ -10,7 +10,7 @@
  * option) any later version. See <https://www.gnu.org/licenses/>.
  */
 
-import type { Locale } from '@shared/translations';
+import type { Locale } from '@shared/i18n';
 
 // ============================================================================
 // Blog content types

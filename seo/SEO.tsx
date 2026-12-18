@@ -3,8 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { resolveSiteConfig, useSeoConfig } from './seoConfig';
 import { generateTitle, generateUrl, generateImageUrl } from './seo-utils';
 import { createSchemaContext, resolveSchemas, type Schema } from './schema';
-import { useLocale } from '@shared/hooks';
-import type { Locale } from '@shared/translations';
+import { useLocale, type Locale } from '@shared/i18n';
 import { useHead } from './useHead';
 
 export interface SEOProps {

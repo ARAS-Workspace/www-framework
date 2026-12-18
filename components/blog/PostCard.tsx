@@ -15,7 +15,7 @@ import { Link } from 'react-router-dom';
 import { Tag } from '@carbon/react';
 import { Calendar, ArrowRight } from '@carbon/icons-react';
 
-import { useLocale } from '@shared/hooks';
+import { useLocale } from '@shared/i18n';
 import type { BlogPostMeta } from './blog-types';
 import { toISO } from '@shared/utils/date-helpers';
 import { formatBlogDate } from './blog-helpers';
