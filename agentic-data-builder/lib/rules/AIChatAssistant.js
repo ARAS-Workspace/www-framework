@@ -28,8 +28,9 @@
 // so without this rule the page's llms.txt would carry nothing but the generic
 // "interactive component" fallback.
 //
-// The component takes no content props — its text comes from the site's
-// translation bundle at runtime — so the rule is a constant per language. The
+// The component shows no content of the page — its text comes from its own
+// lang files at runtime, and its one prop is the greeting a conversation
+// opens with — so the rule is a constant per language. The
 // language comes from the source file the way the generator names its outputs:
 // `index.en.mdx` is the English page, anything else is Turkish. Every other
 // rule derives its text from the MDX and so is already in the page's own
