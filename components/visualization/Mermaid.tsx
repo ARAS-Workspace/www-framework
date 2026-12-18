@@ -11,7 +11,7 @@ import {
   Restart,
 } from '@carbon/icons-react';
 import mermaid from 'mermaid';
-import { useLocale } from '@shared/hooks';
+import { isLightTheme, useLocale } from '@shared/hooks';
 import { translate } from '@shared/translations';
 import { useIsClient } from '@shared/hooks/useIsClient';
 import LoadingSpinner from '@shared/components/ui/LoadingSpinner';
@@ -64,7 +64,7 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
 
   const getCurrentTheme = useCallback((): 'neutral' | 'dark' => {
     const carbonTheme = document.documentElement.getAttribute('data-carbon-theme');
-    return carbonTheme === 'white' ? 'neutral' : 'dark';
+    return isLightTheme(carbonTheme) ? 'neutral' : 'dark';
   }, []);
 
   const getMermaidConfig = useCallback(() => {

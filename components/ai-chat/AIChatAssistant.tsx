@@ -23,14 +23,22 @@ import type { DeepPartial } from '@carbon/ai-chat';
 import { InlineNotification, SkeletonPlaceholder } from '@carbon/react';
 
 import { useIsClient } from '@shared/hooks/useIsClient';
-import { useLocale, useTheme, usePersistedChatHistory } from '@shared/hooks';
-import type { ApiMessage } from '@shared/hooks';
+import { isLightTheme, useLocale, useTheme, usePersistedChatHistory } from '@shared/hooks';
+import type { ApiMessage, AppTheme } from '@shared/hooks';
 import { translate } from '@shared/translations';
 
 import { AI_WORKER_ENDPOINT, AI_WORKER_ROUTES, TURNSTILE_SITE_KEY, isAiChatConfigured } from './config';
 import { clearSession, millisecondsUntilExpiry, readSession, writeSession } from './session';
 import { loadTurnstile } from './turnstile';
 import './styles/AIChatAssistant.scss';
+
+/** The widget's own name for each Carbon theme. */
+const CARBON_THEME: Record<AppTheme, CarbonTheme> = {
+  white: CarbonTheme.WHITE,
+  g10: CarbonTheme.G10,
+  g90: CarbonTheme.G90,
+  g100: CarbonTheme.G100,
+};
 
 /**
  * The site agent, in-page.
@@ -247,7 +255,7 @@ const AIChatAssistant: React.FC = () => {
       try {
         widgetId.current = window.turnstile.render(turnstileRef.current, {
           sitekey: TURNSTILE_SITE_KEY,
-          theme: theme === 'g100' ? 'dark' : 'light',
+          theme: isLightTheme(theme) ? 'light' : 'dark',
           callback: (token: string) => {
             void openSession(token);
           },
@@ -686,7 +694,7 @@ const AIChatAssistant: React.FC = () => {
         // The chat lives in a shadow root: most of it picks up the host's
         // Carbon tokens, but the code-block styles inside it do not, so the
         // theme is passed explicitly instead of inherited.
-        injectCarbonTheme={theme === 'g100' ? CarbonTheme.G100 : CarbonTheme.WHITE}
+        injectCarbonTheme={CARBON_THEME[theme]}
         // On mobile Carbon otherwise switches the widget into its own
         // full-viewport treatment, which fights an element embedded in the
         // page and pushes the layout wider than the screen.

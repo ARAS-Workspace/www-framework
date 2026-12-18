@@ -3,10 +3,6 @@ import tr from './tr/index.json';
 
 export type Locale = 'en' | 'tr';
 
-export const DEFAULT_LOCALE: Locale = 'tr';
-
 export const translations: Record<Locale, typeof en> = { en, tr };
 
-export const translate = (locale: Locale) => {
-  return translations[locale] || translations[DEFAULT_LOCALE];
-};
+export const translate = (locale: Locale) => translations[locale];

@@ -1,21 +1,33 @@
 import React, { createContext, useContext, useState, useCallback, useMemo, ReactNode } from 'react';
-import { DEFAULT_LOCALE, type Locale, translations } from '@shared/translations';
+import type { Locale } from '@shared/translations';
 
 interface LocaleContextValue {
   locale: Locale;
   changeLocale: (newLocale: Locale) => void;
+  /** The locales the site is served in, in the site's own order. */
+  locales: readonly Locale[];
+  /** The locale the bare address serves. */
+  defaultLocale: Locale;
+}
+
+interface LocaleProviderProps {
+  children: ReactNode;
+  /** The locales the site is served in. */
+  locales: readonly Locale[];
+  /** The locale the bare address serves. */
+  defaultLocale: Locale;
+  /** The locale of the document, where one was rendered. */
+  initial?: string;
 }
 
 const LocaleContext = createContext<LocaleContextValue | undefined>(undefined);
 
-export const LocaleProvider: React.FC<{ children: ReactNode; initial?: string }> = ({ children, initial }) => {
+export const LocaleProvider: React.FC<LocaleProviderProps> = ({ children, locales, defaultLocale, initial }) => {
   const [locale, setLocale] = useState<Locale>(() => {
-    // `Object.hasOwn`, not `in`: every candidate below is attacker-supplied, and
-    // `in` walks the prototype chain — `?locale=constructor` would be accepted
-    // as a locale, `translate` would hand back `Object` instead of a bundle
-    // (truthy, so its own fallback never fires) and the first string lookup
-    // would take the page down.
-    const isKnownLocale = (value: string): boolean => Object.hasOwn(translations, value);
+    // Every candidate below is attacker-supplied. It is looked for in the
+    // site's own list and never used as a key first: `?locale=constructor`
+    // names a property of every object, and no locale.
+    const isKnownLocale = (value: string): boolean => (locales as readonly string[]).includes(value);
 
     // The locale of the document: the server render names it, and the browser
     // reads it back from the document it adopts.
@@ -39,9 +51,9 @@ export const LocaleProvider: React.FC<{ children: ReactNode; initial?: string }>
       if (isKnownLocale(browserLang)) return browserLang as Locale;
 
       // 5. Default
-      return DEFAULT_LOCALE;
+      return defaultLocale;
     } catch {
-      return DEFAULT_LOCALE;
+      return defaultLocale;
     }
   });
 
@@ -59,7 +71,10 @@ export const LocaleProvider: React.FC<{ children: ReactNode; initial?: string }>
     }
   }, []);
 
-  const value = useMemo(() => ({ locale, changeLocale }), [locale, changeLocale]);
+  const value = useMemo(
+    () => ({ locale, changeLocale, locales, defaultLocale }),
+    [locale, changeLocale, locales, defaultLocale]
+  );
 
   return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
 };

@@ -2,6 +2,7 @@ import React, { useEffect, useState, lazy, Suspense } from 'react';
 import { createHighlighter, type Highlighter } from 'shiki';
 import { SkeletonPlaceholder } from '@carbon/react';
 import { useIsClient } from '@shared/hooks/useIsClient';
+import { isLightTheme } from '@shared/hooks/useTheme';
 import './styles/CodeHighlight.scss';
 
 // ── Config ────────────────────────────────────────────────────────
@@ -47,7 +48,7 @@ function getHighlighter(): Promise<Highlighter> {
 
 function getShikiTheme(): string {
   const ct = document.documentElement.getAttribute('data-carbon-theme');
-  return ct === 'white' ? SHIKI_THEME_LIGHT : SHIKI_THEME_DARK;
+  return isLightTheme(ct) ? SHIKI_THEME_LIGHT : SHIKI_THEME_DARK;
 }
 
 // ── Types ─────────────────────────────────────────────────────────

@@ -4,6 +4,7 @@ import { resolveSiteConfig, useSeoConfig } from './seoConfig';
 import { generateTitle, generateUrl, generateImageUrl } from './seo-utils';
 import { createSchemaContext, resolveSchemas, type Schema } from './schema';
 import { useLocale } from '@shared/hooks';
+import type { Locale } from '@shared/translations';
 import { useHead } from './useHead';
 
 export interface SEOProps {
@@ -17,12 +18,6 @@ export interface SEOProps {
   schemas?: readonly Schema[];
 }
 
-// The bare URL serves the default locale; other locales live behind
-// `?locale=` (the Worker negotiates). Canonical and hreflang below must
-// agree with that contract — and with the sitemap's alternates.
-const DEFAULT_LOCALE = 'tr';
-const LOCALES: Array<'tr' | 'en'> = ['tr', 'en'];
-
 const SEO: React.FC<SEOProps> = ({
   title,
   description,
@@ -32,7 +27,7 @@ const SEO: React.FC<SEOProps> = ({
   noIndex = false,
   schemas: propSchemas = [],
 }) => {
-  const { locale } = useLocale();
+  const { locale, locales, defaultLocale } = useLocale();
 
   const seoConfig = useSeoConfig();
   const siteConfig = resolveSiteConfig(seoConfig, locale);
@@ -45,12 +40,16 @@ const SEO: React.FC<SEOProps> = ({
   const fullImage = generateImageUrl(siteConfig, image);
   const robotsContent = noIndex ? 'noindex, nofollow' : 'index, follow';
 
+  // The bare URL serves the default locale; other locales live behind
+  // `?locale=` (the Worker negotiates). Canonical and hreflang below must
+  // agree with that contract — and with the sitemap's alternates.
+  //
   // Each locale variant is canonical to ITSELF: the default locale to the
   // bare URL, others to their `?locale=` URL. A TR page whose canonical
   // pointed at the bare (EN) URL would tell Google to drop the TR variant.
-  const localeUrl = (l: 'tr' | 'en') => (l === DEFAULT_LOCALE ? fullUrl : `${fullUrl}?locale=${l}`);
+  const localeUrl = (l: Locale) => (l === defaultLocale ? fullUrl : `${fullUrl}?locale=${l}`);
   const canonicalUrl = localeUrl(locale);
-  const altOgLocale = seoConfig[locale === 'en' ? 'tr' : 'en'].locale;
+  const altOgLocales = locales.filter((l) => l !== locale).map((l) => seoConfig[l].locale);
 
   // The page hands over schemas, not finished nodes: each is built here,
   // from the language of the page and the identity of the site.
@@ -76,21 +75,21 @@ const SEO: React.FC<SEOProps> = ({
     { property: 'og:image', content: fullImage },
     { property: 'og:site_name', content: siteConfig.name },
     { property: 'og:locale', content: siteConfig.locale },
-    { property: 'og:locale:alternate', content: altOgLocale },
+    ...altOgLocales.map((content) => ({ property: 'og:locale:alternate', content })),
     { name: 'twitter:card', content: 'summary_large_image' },
     ...(noIndex ? [] : [{ name: 'twitter:url', content: canonicalUrl }]),
     { name: 'twitter:title', content: fullTitle },
     { name: 'twitter:description', content: finalDescription },
     { name: 'twitter:image', content: fullImage },
-  ], [fullTitle, finalDescription, canonicalUrl, fullImage, type, robotsContent, noIndex, locale, siteConfig, altOgLocale]);
+  ], [fullTitle, finalDescription, canonicalUrl, fullImage, type, robotsContent, noIndex, locale, siteConfig, altOgLocales]);
 
   const links = useMemo(() => (noIndex ? [] : [
     { rel: 'canonical', href: canonicalUrl },
     // hreflang pair + x-default — identical on every locale variant, and
     // each href matches that variant's own canonical (sitemap agrees).
-    ...LOCALES.map((l) => ({ rel: 'alternate', href: localeUrl(l), hrefLang: l })),
+    ...locales.map((l) => ({ rel: 'alternate', href: localeUrl(l), hrefLang: l })),
     { rel: 'alternate', href: fullUrl, hrefLang: 'x-default' },
-  ]), [canonicalUrl, fullUrl, locale, noIndex]);
+  ]), [canonicalUrl, fullUrl, locale, locales, defaultLocale, noIndex]);
 
   useHead({
     title: fullTitle,

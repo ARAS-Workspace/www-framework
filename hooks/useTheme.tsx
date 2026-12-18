@@ -8,7 +8,28 @@ import React, {
   ReactNode,
 } from 'react';
 
-export type AppTheme = 'white' | 'g100';
+/** A Carbon theme, by its name. */
+export type AppTheme = 'white' | 'g10' | 'g90' | 'g100';
+
+/** The two themes a site's theme switch goes between. */
+export interface ThemePair {
+  light: AppTheme;
+  dark: AppTheme;
+}
+
+/**
+ * Whether a Carbon theme is one of the two light ones. The name is all it
+ * takes: which pair a site uses does not matter here.
+ */
+export const isLightTheme = (theme: string | null | undefined): boolean => theme === 'white' || theme === 'g10';
+
+interface ThemeProviderProps {
+  children: ReactNode;
+  /** The site's pair. The light one is the theme a first visit gets. */
+  themes: ThemePair;
+  /** The theme of the document, where one was rendered. */
+  initial?: string;
+}
 
 interface ThemeContextValue {
   theme: AppTheme;
@@ -18,38 +39,37 @@ interface ThemeContextValue {
 
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
-const VALID_THEMES: AppTheme[] = ['white', 'g100'];
-const DEFAULT_THEME: AppTheme = 'white';
-
-export const ThemeProvider: React.FC<{ children: ReactNode; initial?: string }> = ({ children, initial }) => {
+export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children, themes, initial }) => {
   const [theme, setTheme] = useState<AppTheme>(() => {
+    const validThemes: AppTheme[] = [themes.light, themes.dark];
+
     // The theme of the document: the server render names it, and the browser
     // reads it back from the document it adopts.
-    if (initial && VALID_THEMES.includes(initial as AppTheme)) return initial as AppTheme;
+    if (initial && validThemes.includes(initial as AppTheme)) return initial as AppTheme;
 
     try {
       // 1. URL parameter (pre-rendering control)
       const urlTheme = new URLSearchParams(window.location.search).get('theme');
-      if (urlTheme && VALID_THEMES.includes(urlTheme as AppTheme)) {
+      if (urlTheme && validThemes.includes(urlTheme as AppTheme)) {
         return urlTheme as AppTheme;
       }
 
       // 2. Cookie (user explicit choice - persistent)
-      const cookieTheme = document.cookie.match(/preferred_theme=(white|g100)/)?.[1];
-      if (cookieTheme && VALID_THEMES.includes(cookieTheme as AppTheme)) {
+      const cookieTheme = document.cookie.match(/preferred_theme=(\w+)/)?.[1];
+      if (cookieTheme && validThemes.includes(cookieTheme as AppTheme)) {
         return cookieTheme as AppTheme;
       }
 
       // 3. HTML data-carbon-theme attribute (server/worker decision)
       const htmlTheme = document.documentElement.getAttribute('data-carbon-theme');
-      if (htmlTheme && VALID_THEMES.includes(htmlTheme as AppTheme)) {
+      if (htmlTheme && validThemes.includes(htmlTheme as AppTheme)) {
         return htmlTheme as AppTheme;
       }
 
       // 4. Default
-      return DEFAULT_THEME;
+      return themes.light;
     } catch {
-      return DEFAULT_THEME;
+      return themes.light;
     }
   });
 
@@ -59,7 +79,7 @@ export const ThemeProvider: React.FC<{ children: ReactNode; initial?: string }> 
     if (isThemeTransitioning) return;
 
     setIsThemeTransitioning(true);
-    const newTheme = theme === 'white' ? 'g100' : 'white';
+    const newTheme = theme === themes.light ? themes.dark : themes.light;
     setTheme(newTheme);
 
     try {
@@ -72,7 +92,7 @@ export const ThemeProvider: React.FC<{ children: ReactNode; initial?: string }> 
     setTimeout(() => {
       setIsThemeTransitioning(false);
     }, 800);
-  }, [theme, isThemeTransitioning]);
+  }, [theme, isThemeTransitioning, themes]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-carbon-theme', theme);
