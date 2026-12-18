@@ -14,7 +14,7 @@ import mermaid from 'mermaid';
 import { useLocale, translate } from '@shared/i18n';
 import { isLightTheme } from '@shared/theme';
 import { useIsClient } from '@shared/lib/useIsClient';
-import { LoadingSpinner } from '@shared/ui';
+import { LoadingSpinner } from '@shared/ui/LoadingSpinner';
 import './styles/Mermaid.scss';
 
 interface MermaidProps {

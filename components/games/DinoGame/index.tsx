@@ -1,6 +1,6 @@
 import React, { lazy, Suspense } from 'react';
 import type { DinoGameProps } from './DinoGame';
-import { LoadingSpinner } from '@shared/ui';
+import { LoadingSpinner } from '@shared/ui/LoadingSpinner';
 import { useIsClient } from '@shared/lib/useIsClient';
 
 // Real chunk split — DinoGame + engine are NOT in the initial bundle

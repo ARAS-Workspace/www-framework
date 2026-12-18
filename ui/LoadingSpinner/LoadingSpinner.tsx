@@ -1,7 +1,7 @@
 import React from 'react';
 import { Loading } from '@carbon/react';
 import { useLocale, translate } from '@shared/i18n';
-import './styles/LoadingSpinner.scss';
+import './LoadingSpinner.scss';
 
 interface LoadingSpinnerProps {
   text?: string;
