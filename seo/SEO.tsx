@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
-import { getSiteConfig } from './seoConfig';
+import { resolveSiteConfig, useSeoConfig } from './seoConfig';
 import { generateTitle, generateUrl, generateImageUrl } from './seo-utils';
 import { createSchemaContext, resolveSchemas, type Schema } from './schema';
 import { useLocale } from '@shared/hooks';
@@ -34,14 +34,15 @@ const SEO: React.FC<SEOProps> = ({
 }) => {
   const { locale } = useLocale();
 
-  const siteConfig = getSiteConfig(locale);
+  const seoConfig = useSeoConfig();
+  const siteConfig = resolveSiteConfig(seoConfig, locale);
   const finalDescription = description || siteConfig.description;
-  const fullTitle = generateTitle(title, locale);
+  const fullTitle = generateTitle(siteConfig, title);
   // The router's address: the same in the server render and in the browser.
   const { pathname } = useLocation();
   const currentPath = path || pathname;
-  const fullUrl = generateUrl(currentPath, locale);
-  const fullImage = generateImageUrl(image, locale);
+  const fullUrl = generateUrl(siteConfig, currentPath);
+  const fullImage = generateImageUrl(siteConfig, image);
   const robotsContent = noIndex ? 'noindex, nofollow' : 'index, follow';
 
   // Each locale variant is canonical to ITSELF: the default locale to the
@@ -49,7 +50,7 @@ const SEO: React.FC<SEOProps> = ({
   // pointed at the bare (EN) URL would tell Google to drop the TR variant.
   const localeUrl = (l: 'tr' | 'en') => (l === DEFAULT_LOCALE ? fullUrl : `${fullUrl}?locale=${l}`);
   const canonicalUrl = localeUrl(locale);
-  const altOgLocale = getSiteConfig(locale === 'en' ? 'tr' : 'en').locale;
+  const altOgLocale = seoConfig[locale === 'en' ? 'tr' : 'en'].locale;
 
   // The page hands over schemas, not finished nodes: each is built here,
   // from the language of the page and the identity of the site.

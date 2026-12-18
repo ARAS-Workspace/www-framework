@@ -16,7 +16,7 @@ import { Grid, Column, Tag, Button } from '@carbon/react';
 import { Calendar, UserAvatar, ArrowLeft } from '@carbon/icons-react';
 
 import { useLocale } from '@shared/hooks';
-import { SEO, getSiteConfig, type Schema } from '@shared/seo';
+import { SEO, useSiteConfig, type Schema } from '@shared/seo';
 import MDXPageRenderer from '@shared/components/content/MDXPageRenderer';
 import LoadingSpinner from '@shared/components/ui/LoadingSpinner';
 import { toISO } from '@shared/utils/date-helpers';
@@ -35,12 +35,13 @@ export interface BlogPostProps {
 const BlogPost: React.FC<BlogPostProps> = ({ meta, schemas }) => {
   const { locale } = useLocale();
   const navigate = useNavigate();
+  const site = useSiteConfig(locale);
   const s = getBlogStrings(locale);
   const seo = meta.seo[locale] ?? meta.seo.tr;
   const Body = getPostBody(meta.slug, locale);
 
   // Posts are attributed to the site owner unless the byline says otherwise.
-  const author = meta.author ?? getSiteConfig(locale).author.name;
+  const author = meta.author ?? site.author.name;
 
   return (
     <>
