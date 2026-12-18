@@ -1,8 +1,4 @@
 {
-  "_meta": {
-    "nativeName": "Türkçe",
-    "flag": "/assets/flags/tr.svg"
-  },
   "dinoGame": {
     "startMessage": "Başlamak için tıkla veya Yukarı ok tuşu",
     "gameOver": "Oyun Bitti",

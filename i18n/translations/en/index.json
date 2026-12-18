@@ -1,8 +1,4 @@
 {
-  "_meta": {
-    "nativeName": "English",
-    "flag": "/assets/flags/en.svg"
-  },
   "dinoGame": {
     "startMessage": "Click or press Up arrow to start",
     "gameOver": "Game Over",
