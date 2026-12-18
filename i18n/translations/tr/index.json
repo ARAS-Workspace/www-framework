@@ -31,10 +31,6 @@
     "restartMessage": "Tekrar denemek için tıkla",
     "score": "Puan"
   },
-  "loadingSpinner": {
-    "loading": "Yükleniyor...",
-    "pageLoading": "Sayfa yükleniyor..."
-  },
   "footer": {
     "copyright": {
       "text": "© 2026 Rıza Emre ARAS — Tüm hakları saklıdır."

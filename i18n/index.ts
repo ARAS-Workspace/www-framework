@@ -6,5 +6,6 @@
  * from outside today: a name is added when something outside needs it.
  */
 export { LocaleProvider, useLocale } from './useLocale';
+export { useLang } from './useLang';
 export { translate, type Locale } from './translations';
 export { FlagIcon } from './FlagIcon';

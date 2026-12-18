@@ -1,7 +1,12 @@
 import React from 'react';
 import { Loading } from '@carbon/react';
-import { useLocale, translate } from '@shared/i18n';
+import { useLang } from '@shared/i18n';
+import en from './lang/en.json';
+import tr from './lang/tr.json';
 import './LoadingSpinner.scss';
+
+// The text of the indicator: one file for each language, read through useLang.
+const lang = { en, tr };
 
 interface LoadingSpinnerProps {
   text?: string;
@@ -16,11 +21,10 @@ const LoadingSpinner: React.FC<LoadingSpinnerProps> = ({
   fullpage = false,
   small = false,
 }) => {
-  const { locale } = useLocale();
-  const t = translate(locale);
+  const t = useLang(lang);
 
   const loadingText =
-    text || (fullscreen || fullpage ? t.loadingSpinner.pageLoading : t.loadingSpinner.loading);
+    text || (fullscreen || fullpage ? t.pageLoading : t.loading);
 
   // `fullscreen` lives outside the layout (the router's root fallback) and owns
   // the whole viewport. `fullpage` is its in-layout sibling: header and footer

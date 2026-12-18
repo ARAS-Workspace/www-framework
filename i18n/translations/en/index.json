@@ -31,10 +31,6 @@
     "restartMessage": "Click to try again",
     "score": "Score"
   },
-  "loadingSpinner": {
-    "loading": "Loading...",
-    "pageLoading": "Loading page..."
-  },
   "footer": {
     "copyright": {
       "text": "© 2026 Rıza Emre ARAS — All rights reserved."
