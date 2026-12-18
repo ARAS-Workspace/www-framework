@@ -1,0 +1,353 @@
+#!/usr/bin/env node
+/*
+ * Copyright (C) 2026 Rıza Emre ARAS <r.emrearas@proton.me>
+ *
+ * This file is part of emrearas.com.
+ *
+ * emrearas.com is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or (at your
+ * option) any later version. See <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * The structure check: src/ read as text and held to the rule its folders
+ * follow.
+ *
+ * The rule in short. A folder with a door (index.ts or index.tsx) is a unit:
+ * a component in a folder that carries its name, or a module that does one
+ * job. Code outside a unit takes what it needs through the door and names no
+ * other file of the folder. A folder without a door that groups units is a
+ * family. The shared modules (src/shared) take nothing of the site. A text
+ * stands in a lang folder beside the code that reads it, one file for each
+ * language.
+ *
+ * Eight things are checked, each reported under its own name:
+ *
+ *   1. the shared modules take nothing of the site
+ *   2. from outside a unit only its door is taken
+ *   3. no unit stands inside a unit
+ *   4. a door only exports
+ *   5. a component taken from another folder stands in a unit
+ *   6. a lang folder holds one file for each language, with the same keys
+ *   7. a folder with a capitalised name has a door
+ *   8. no text is read out of a central bundle
+ *
+ * What counts as a unit: a folder with a door under src/shared or src/local,
+ * and any folder with a capitalised name. A page folder (src/pages/...) is
+ * not one: its index.tsx is the page itself, called from the route table.
+ * A page may still keep a lang folder of its own, and its components folder
+ * follows the rule. The entry files and the router are outside the fifth
+ * check.
+ *
+ * not-yet.json, beside this file, lists what breaks a rule today and is
+ * known. The list cuts both ways: something found that the list does not
+ * hold fails the check, and so does an entry of the list that is not found
+ * any more. An entry is taken off in the change that mends it, so the list
+ * only gets shorter.
+ *
+ * The check needs Node alone: no package and no build. It reads import
+ * lines with patterns, not with a parser, and it fails when it meets a
+ * project path it cannot follow or one that is put together while the page
+ * runs, so that nothing is judged unseen. The languages are not written
+ * here: they are the file names of the language module's own lang folder.
+ *
+ * Usage:
+ *   npm run test:structure
+ *   node tools/scripts/test-structure/check.js --root <a copy of the repository>
+ */
+
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const rootFlag = process.argv.indexOf('--root');
+const ROOT = rootFlag !== -1 ? path.resolve(process.argv[rootFlag + 1]) : path.resolve(HERE, '../../..');
+
+const SHARED = 'src/shared/';
+const LOCAL = 'src/local/';
+const PAGES = 'src/pages/';
+/** The lang folder the languages are read from: the language module's own. */
+const LANGUAGES_FROM = 'src/shared/i18n/lang';
+
+const RULES = {
+  1: 'the shared modules take nothing of the site',
+  2: 'from outside a unit only its door is taken',
+  3: 'no unit stands inside a unit',
+  4: 'a door only exports',
+  5: 'a component taken from another folder stands in a unit',
+  6: 'a lang folder holds one file for each language, with the same keys',
+  7: 'a folder with a capitalised name has a door',
+  8: 'no text is read out of a central bundle',
+};
+
+const log = (msg) => console.log(`[test-structure] ${msg}`);
+const section = (title) => console.log(`\n── ${title} ${'─'.repeat(Math.max(1, 66 - title.length))}`);
+const read = (file) => readFileSync(path.join(ROOT, file), 'utf8');
+
+// ── What stands under src/ ───────────────────────────────────────────────────
+
+/** Every file under a folder, as a path from the repository's root. */
+function walk(dir) {
+  const found = [];
+  for (const name of readdirSync(path.join(ROOT, dir)).sort()) {
+    if (name === '.DS_Store') continue;
+    const entry = path.posix.join(dir, name);
+    if (statSync(path.join(ROOT, entry)).isDirectory()) found.push(...walk(entry));
+    else found.push(entry);
+  }
+  return found;
+}
+
+if (!existsSync(path.join(ROOT, 'src')) || !existsSync(path.join(ROOT, 'tsconfig.json'))) {
+  console.error(`[test-structure] ${ROOT} holds no src/ and tsconfig.json to read`);
+  process.exit(1);
+}
+
+const FILES = walk('src');
+const FILE_SET = new Set(FILES);
+const DIRS = new Set();
+for (const file of FILES) {
+  for (let dir = path.posix.dirname(file); dir !== '.'; dir = path.posix.dirname(dir)) DIRS.add(dir);
+}
+
+const doorOf = (dir) =>
+  ['index.ts', 'index.tsx'].map((name) => `${dir}/${name}`).find((file) => FILE_SET.has(file)) ?? null;
+const capitalised = (dir) => /^[A-Z]/.test(path.posix.basename(dir));
+const isUnit = (dir) => doorOf(dir) !== null && (capitalised(dir) || dir.startsWith(SHARED) || dir.startsWith(LOCAL));
+const UNITS = [...DIRS].filter(isUnit).sort();
+/** The unit a path stands in: the innermost one, or null. */
+const unitOf = (target) =>
+  UNITS.filter((unit) => target === unit || target.startsWith(`${unit}/`)).sort((a, b) => b.length - a.length)[0] ?? null;
+/** A page folder: one under src/pages that holds the page's own index.tsx. */
+const isPage = (dir) => dir.startsWith(PAGES) && !capitalised(dir) && FILE_SET.has(`${dir}/index.tsx`);
+
+// ── What each file takes ─────────────────────────────────────────────────────
+
+// The aliases are the ones TypeScript resolves: "@shared/*" → "src/shared/".
+const ALIASES = Object.entries(JSON.parse(read('tsconfig.json')).compilerOptions?.paths ?? {}).map(([from, [to]]) => [
+  from.replace(/\*$/, ''),
+  path.posix.normalize(to.replace(/\*$/, '')),
+]);
+
+// An import or export line starts its own line, so a line of a comment
+// (" * import …", "// import …") is not one.
+const TAKES_ON_A_LINE = [
+  /^[ \t]*import\s+['"]([^'"\n]+)['"]/gm,
+  /^[ \t]*import\s+(?:type\s+)?[^'";]*?\sfrom\s*['"]([^'"\n]+)['"]/gm,
+  /^[ \t]*export\s+(?:type\s+)?(?:\*(?:\s+as\s+\w+)?|\{[^}]*\})\s*from\s*['"]([^'"\n]+)['"]/gm,
+];
+// What is loaded on demand: import('…'). Read in code only, since an MDX file
+// may write one in its prose.
+const TAKES_ON_DEMAND = /\bimport\(\s*['"]([^'"\n]+)['"]\s*\)/g;
+const GLOB_CALL = /\bimport\.meta\.glob\s*(?:<[^>]*>)?\(([^)]*)\)/g;
+// A path that is put together while the page runs cannot be followed.
+const NOT_WRITTEN_OUT = /\bimport\(\s*(?!['")])[^)]{0,40}|\bimport\.meta\.glob\s*(?:<[^>]*>)?\(\s*(?!['"[)])[^)]{0,40}/g;
+const TAKES_IN_STYLE = [/^[ \t]*@(?:use|forward|import)\s+['"]([^'"\n]+)['"]/gm];
+
+/** The source of an MDX file without its fenced code: a sample is not an import. */
+const withoutFences = (text) => text.replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, '');
+
+/** The file or folder a specifier names, or null for a package. */
+function follow(importer, specifier) {
+  const bare = specifier.split('?')[0];
+  const alias = ALIASES.find(([from]) => bare.startsWith(from));
+  let target;
+  if (alias) target = alias[1] + bare.slice(alias[0].length);
+  else if (bare.startsWith('.')) target = path.posix.normalize(path.posix.join(path.posix.dirname(importer), bare));
+  else if (bare.startsWith('/src/')) target = bare.slice(1);
+  else return null;
+  const tries = [
+    target,
+    ...['.ts', '.tsx', '.scss', '.json', '.mdx'].map((ext) => target + ext),
+    `${target}/index.ts`,
+    `${target}/index.tsx`,
+  ];
+  return { target, file: tries.find((file) => FILE_SET.has(file)) ?? null };
+}
+
+/** Every project path a file takes: { importer, specifier, file } or { importer, specifier, glob }. */
+const TAKES = [];
+const LOST = [];
+for (const importer of FILES) {
+  const ext = path.posix.extname(importer);
+  if (!['.ts', '.tsx', '.mdx', '.scss'].includes(ext)) continue;
+  const text = ext === '.mdx' ? withoutFences(read(importer)) : read(importer);
+  const patterns = ext === '.scss' ? TAKES_IN_STYLE : ext === '.mdx' ? TAKES_ON_A_LINE : [...TAKES_ON_A_LINE, TAKES_ON_DEMAND];
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(pattern)) {
+      const followed = follow(importer, match[1]);
+      if (followed === null) continue;
+      if (followed.file === null) LOST.push(`${importer} takes ${match[1]}, which is no file under src/`);
+      else TAKES.push({ importer, specifier: match[1], file: followed.file });
+    }
+  }
+  if (ext !== '.ts' && ext !== '.tsx') continue;
+  for (const match of text.matchAll(NOT_WRITTEN_OUT)) {
+    LOST.push(`${importer} takes a path that is not written out: ${match[0].replace(/\s+/g, ' ').trim()}`);
+  }
+  for (const call of text.matchAll(GLOB_CALL)) {
+    for (const quoted of call[1].split('{')[0].matchAll(/['"]([^'"\n]+)['"]/g)) {
+      const followed = follow(importer, quoted[1]);
+      if (followed !== null) TAKES.push({ importer, specifier: quoted[1], glob: followed.target });
+    }
+  }
+}
+
+// ── The eight checks ─────────────────────────────────────────────────────────
+
+/** What breaks each rule, as the line it is reported and listed under. */
+const found = Object.fromEntries(Object.keys(RULES).map((rule) => [rule, new Set()]));
+
+// 1. The shared modules take nothing of the site.
+for (const take of TAKES) {
+  if (take.importer.startsWith(SHARED) && !(take.file ?? take.glob).startsWith(SHARED)) {
+    found[1].add(`${take.importer} takes ${take.specifier}`);
+  }
+}
+
+// 2. From outside a unit only its door is taken.
+for (const take of TAKES) {
+  if (!take.file) continue;
+  const unit = unitOf(take.file);
+  if (unit === null || take.importer.startsWith(`${unit}/`) || take.file === doorOf(unit)) continue;
+  found[2].add(`${take.importer} takes ${take.specifier}, past the door of ${unit}`);
+}
+
+// 3. No unit stands inside a unit.
+for (const unit of UNITS) {
+  const outer = unitOf(path.posix.dirname(unit));
+  if (outer !== null) found[3].add(`${unit} is a unit inside the unit ${outer}`);
+}
+
+// 4. A door only exports: every statement gives names from a file, by name.
+const EXPORT_BY_NAME = /^export\s+(?:type\s+)?\{[^}]*\}\s*from\s*['"][^'"]+['"]$/;
+for (const unit of UNITS) {
+  const door = doorOf(unit);
+  const statements = read(door)
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^[ \t]*\/\/.*$/gm, '')
+    .split(';')
+    .map((statement) => statement.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  const other = statements.find((statement) => !EXPORT_BY_NAME.test(statement));
+  if (other !== undefined) found[4].add(`${door} holds more than exports by name: ${other.slice(0, 60)}`);
+}
+
+// 5. A component taken from another folder stands in a unit.
+const heldToTheFifth = (file) =>
+  file.startsWith(SHARED) || file.startsWith(LOCAL) || (file.startsWith(PAGES) && file.includes('/components/'));
+for (const take of TAKES) {
+  if (!take.file || !take.file.endsWith('.tsx') || !heldToTheFifth(take.file)) continue;
+  if (path.posix.dirname(take.importer) === path.posix.dirname(take.file) || unitOf(take.file) !== null) continue;
+  found[5].add(`${take.importer} takes ${take.file}, which stands in no unit`);
+}
+
+// 6. A lang folder holds one file for each language, with the same keys.
+const leaves = (node, trail = []) =>
+  node !== null && typeof node === 'object' && !Array.isArray(node)
+    ? Object.entries(node).flatMap(([key, value]) => leaves(value, [...trail, key]))
+    : [{ key: trail.join('.'), value: node }];
+const namesIn = (dir) =>
+  FILES.filter((file) => path.posix.dirname(file) === dir).map((file) => path.posix.basename(file)).sort();
+const LANGUAGES = namesIn(LANGUAGES_FROM).filter((name) => name.endsWith('.json'));
+if (LANGUAGES.length === 0) found[6].add(`${LANGUAGES_FROM} holds no file to read the languages from`);
+for (const dir of [...DIRS].filter((entry) => path.posix.basename(entry) === 'lang').sort()) {
+  const home = path.posix.dirname(dir);
+  if (!isUnit(home) && !isPage(home)) found[6].add(`${dir} stands in no unit and in no page`);
+  const names = namesIn(dir);
+  const nested = FILES.some((file) => file.startsWith(`${dir}/`) && path.posix.dirname(file) !== dir);
+  if (names.join(' ') !== LANGUAGES.join(' ') || nested) {
+    found[6].add(`${dir} holds ${names.join(', ') || 'no file'}, not one file for each of ${LANGUAGES.join(', ')}`);
+  }
+  const keys = {};
+  for (const name of names.filter((entry) => entry.endsWith('.json'))) {
+    let held;
+    try {
+      held = leaves(JSON.parse(read(`${dir}/${name}`)));
+    } catch {
+      found[6].add(`${dir}/${name} is not JSON`);
+      continue;
+    }
+    keys[name] = held.map((leaf) => leaf.key).sort().join(' ');
+    const other = held.find((leaf) => typeof leaf.value !== 'string');
+    if (other !== undefined) found[6].add(`${dir}/${name} holds a value that is not a text: ${other.key || 'the file itself'}`);
+  }
+  if (new Set(Object.values(keys)).size > 1) found[6].add(`${dir}: its files do not hold the same keys`);
+}
+for (const take of TAKES) {
+  if (!take.file || path.posix.basename(path.posix.dirname(take.file)) !== 'lang') continue;
+  const home = path.posix.dirname(path.posix.dirname(take.file));
+  if (path.posix.dirname(take.importer) !== home) found[6].add(`${take.importer} reads ${take.file} from outside ${home}`);
+}
+
+// 7. A folder with a capitalised name has a door.
+for (const dir of [...DIRS].sort()) {
+  if (capitalised(dir) && doorOf(dir) === null) found[7].add(`${dir} has no door`);
+}
+
+// 8. No text is read out of a central bundle.
+for (const dir of [...DIRS].sort()) {
+  if (path.posix.basename(dir) === 'translations') found[8].add(`${dir} is a folder of bundled text`);
+}
+for (const file of FILES) {
+  if (!['.ts', '.tsx', '.mdx'].includes(path.posix.extname(file))) continue;
+  if (/^[ \t]*import\s[^'";]*\btranslate\b[^'";]*\sfrom\s/m.test(read(file))) found[8].add(`${file} imports translate`);
+}
+
+// ── What is known, and the verdict ───────────────────────────────────────────
+
+const LIST = 'tools/scripts/test-structure/not-yet.json';
+let known = [];
+const unreadable = [];
+try {
+  known = JSON.parse(readFileSync(path.join(HERE, 'not-yet.json'), 'utf8'));
+  if (!Array.isArray(known)) throw new Error('it is not a list');
+} catch (error) {
+  unreadable.push(`${LIST} cannot be read: ${error.message}`);
+  known = [];
+}
+for (const [at, entry] of known.entries()) {
+  if (!(entry && String(entry.rule) in RULES && typeof entry.found === 'string' && typeof entry.open === 'string')) {
+    unreadable.push(`${LIST}: entry ${at + 1} does not hold a rule from 1 to 8, what was found and why it is open`);
+  }
+}
+const sameEntry = (a, b) => a && b && String(a.rule) === String(b.rule) && a.found === b.found;
+const listed = (rule) => known.filter((entry) => entry && String(entry.rule) === String(rule)).map((entry) => entry.found);
+for (const [at, entry] of known.entries()) {
+  if (entry && known.findIndex((other) => sameEntry(other, entry)) !== at) unreadable.push(`${LIST}: entry ${at + 1} stands twice`);
+}
+
+let hold = 0;
+let differ = 0;
+let exceptions = 0;
+
+section('what is read');
+const languages = LANGUAGES.map((name) => name.replace(/\.json$/, '')).join(', ') || 'none';
+console.log(`  ${FILES.length} files under src/, ${TAKES.length} project paths taken, ${UNITS.length} units, languages: ${languages}`);
+for (const line of [...LOST, ...unreadable]) console.log(`  ✗ ${line}`);
+if (LOST.length + unreadable.length > 0) differ += 1;
+
+for (const rule of Object.keys(RULES)) {
+  section(`${rule}. ${RULES[rule]}`);
+  const now = [...found[rule]].sort();
+  const before = listed(rule);
+  const fresh = now.filter((line) => !before.includes(line));
+  const mended = before.filter((line) => !now.includes(line));
+  const stillOpen = now.filter((line) => before.includes(line));
+  exceptions += stillOpen.length;
+  for (const line of stillOpen) console.log(`  · ${line}  (known, in not-yet.json)`);
+  for (const line of fresh) console.log(`  ✗ ${line}`);
+  for (const line of mended) console.log(`  ✗ not found any more, take it out of not-yet.json: ${line}`);
+  if (fresh.length + mended.length === 0) {
+    hold += 1;
+    console.log(`  ✓ holds${stillOpen.length > 0 ? `, ${stillOpen.length} known beside` : ''}`);
+  } else {
+    differ += 1;
+  }
+}
+
+console.log('');
+log(`${hold} of ${Object.keys(RULES).length} hold, ${differ} differ, ${exceptions} known in not-yet.json`);
+process.exit(differ === 0 ? 0 : 1);
