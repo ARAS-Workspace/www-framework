@@ -11,11 +11,16 @@ import {
   Restart,
 } from '@carbon/icons-react';
 import mermaid from 'mermaid';
-import { useLocale, translate } from '@shared/i18n';
+import { useLang } from '@shared/i18n';
 import { isLightTheme } from '@shared/theme';
 import { useIsClient } from '@shared/lib/useIsClient';
 import { LoadingSpinner } from '@shared/ui/LoadingSpinner';
+import en from './lang/en.json';
+import tr from './lang/tr.json';
 import './Mermaid.scss';
+
+// The text of the diagram block: one file for each language, read through useLang.
+const lang = { en, tr };
 
 interface MermaidProps {
   chart: string;
@@ -28,8 +33,7 @@ type LoadingState = 'loading' | 'success' | 'error';
  * Contains all business logic and hooks
  */
 const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
-  const { locale } = useLocale();
-  const t = translate(locale);
+  const t = useLang(lang);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -165,7 +169,7 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
 
     if (!containerRef.current) {
       console.error('Container ref not ready after retries');
-      setErrorMessage(t.mermaid.error.containerNotReady);
+      setErrorMessage(t.error.containerNotReady);
       setLoadingState('error');
       return;
     }
@@ -180,7 +184,7 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
       const { svg } = await mermaid.render(diagramId, chart);
 
       if (!svg || svg.trim() === '') {
-        setErrorMessage(t.mermaid.error.emptyContent);
+        setErrorMessage(t.error.emptyContent);
         setLoadingState('error');
         return;
       }
@@ -192,13 +196,13 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
 
         const svgElement = containerRef.current.querySelector('svg');
         if (!svgElement) {
-          setErrorMessage(t.mermaid.error.svgNotFound);
+          setErrorMessage(t.error.svgNotFound);
           setLoadingState('error');
           return;
         }
 
         if (svgElement.childNodes.length === 0 && svgElement.innerHTML.trim() === '') {
-          setErrorMessage(t.mermaid.error.svgEmpty);
+          setErrorMessage(t.error.svgEmpty);
           setLoadingState('error');
           return;
         }
@@ -220,12 +224,12 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
     } catch (error) {
       console.error('Mermaid rendering error:', error);
 
-      let message = t.mermaid.error.renderFailed;
+      let message = t.error.renderFailed;
       if (error instanceof Error) {
         if (error.message.includes('Parse')) {
-          message = t.mermaid.error.syntaxError;
+          message = t.error.syntaxError;
         } else if (error.message.includes('Unknown')) {
-          message = t.mermaid.error.unsupportedType;
+          message = t.error.unsupportedType;
         } else if (error.message.includes('Duplicate')) {
           await new Promise((resolve) => setTimeout(resolve, 500));
 
@@ -387,8 +391,8 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
             <div className="mermaid-loading-container">
               <InlineNotification
                 kind="info"
-                title={t.mermaid.loading.title}
-                subtitle={t.mermaid.loading.subtitle}
+                title={t.loading.title}
+                subtitle={t.loading.subtitle}
                 lowContrast
                 hideCloseButton
               />
@@ -404,30 +408,30 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
             <div className="mermaid-error-container">
               <InlineNotification
                 kind="error"
-                title={t.mermaid.error.title}
-                subtitle={t.mermaid.error.subtitle}
+                title={t.error.title}
+                subtitle={t.error.subtitle}
                 lowContrast
                 hideCloseButton
               />
               <div className="mermaid-error-details">
                 <p className="mermaid-error-message">{errorMessage}</p>
-                <p className="mermaid-error-help">{t.mermaid.error.helpTitle}</p>
+                <p className="mermaid-error-help">{t.error.helpTitle}</p>
                 <ul className="mermaid-error-list">
-                  <li>{t.mermaid.error.commonErrors.arrows}</li>
-                  <li>{t.mermaid.error.commonErrors.specialChars}</li>
-                  <li>{t.mermaid.error.commonErrors.indentation}</li>
-                  <li>{t.mermaid.error.commonErrors.unsupported}</li>
+                  <li>{t.error.commonErrors.arrows}</li>
+                  <li>{t.error.commonErrors.specialChars}</li>
+                  <li>{t.error.commonErrors.indentation}</li>
+                  <li>{t.error.commonErrors.unsupported}</li>
                 </ul>
                 <details className="mermaid-error-code">
-                  <summary>{t.mermaid.error.codeTitle}</summary>
+                  <summary>{t.error.codeTitle}</summary>
                   <pre>{chart}</pre>
                 </details>
                 <div className="mermaid-error-actions">
                   <Button renderIcon={Restart} kind="secondary" size="sm" onClick={handleRefresh}>
-                    {t.mermaid.error.retry}
+                    {t.error.retry}
                   </Button>
                   <Button kind="ghost" size="sm" onClick={handleCopy}>
-                    {t.mermaid.error.copyCode}
+                    {t.error.copyCode}
                   </Button>
                 </div>
               </div>
@@ -440,7 +444,7 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
                 <IconButton
                   kind="ghost"
                   size="sm"
-                  label={t.mermaid.controls.zoomIn}
+                  label={t.controls.zoomIn}
                   onClick={handleZoomIn}
                   disabled={zoomLevel >= MAX_ZOOM}
                 >
@@ -449,7 +453,7 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
                 <IconButton
                   kind="ghost"
                   size="sm"
-                  label={t.mermaid.controls.zoomOut}
+                  label={t.controls.zoomOut}
                   onClick={handleZoomOut}
                   disabled={zoomLevel <= MIN_ZOOM}
                 >
@@ -458,7 +462,7 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
                 <IconButton
                   kind="ghost"
                   size="sm"
-                  label={t.mermaid.controls.resetZoom}
+                  label={t.controls.resetZoom}
                   onClick={handleResetZoom}
                   disabled={zoomLevel === 1}
                 >
@@ -468,7 +472,7 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
                 <IconButton
                   kind="ghost"
                   size="sm"
-                  label={t.mermaid.controls.fullscreen}
+                  label={t.controls.fullscreen}
                   onClick={() => setIsFullscreen(true)}
                 >
                   <Maximize />
@@ -476,7 +480,7 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
                 <IconButton
                   kind="ghost"
                   size="sm"
-                  label={t.mermaid.controls.copyCode}
+                  label={t.controls.copyCode}
                   onClick={handleCopy}
                 >
                   <Copy />
@@ -484,7 +488,7 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
                 <IconButton
                   kind="ghost"
                   size="sm"
-                  label={t.mermaid.controls.download}
+                  label={t.controls.download}
                   onClick={handleDownload}
                 >
                   <Download />
@@ -492,7 +496,7 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
                 <IconButton
                   kind="ghost"
                   size="sm"
-                  label={t.mermaid.controls.refresh}
+                  label={t.controls.refresh}
                   onClick={handleRefresh}
                 >
                   <Renew />
@@ -540,7 +544,7 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
         open={isFullscreen}
         onRequestClose={() => setIsFullscreen(false)}
         modalHeading=""
-        primaryButtonText={t.mermaid.modal.close}
+        primaryButtonText={t.modal.close}
         secondaryButtonText=""
         onRequestSubmit={() => setIsFullscreen(false)}
         className="mermaid-fullscreen-modal"
@@ -557,16 +561,15 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
  */
 const Mermaid: React.FC<MermaidProps> = ({ chart }) => {
   const isClient = useIsClient();
-  const { locale } = useLocale();
-  const t = translate(locale);
+  const t = useLang(lang);
 
   if (!isClient) {
     return (
         <div className="mermaid-loading-container">
           <InlineNotification
               kind="info"
-              title={t.mermaid.loading.title}
-              subtitle={t.mermaid.loading.subtitle}
+              title={t.loading.title}
+              subtitle={t.loading.subtitle}
               lowContrast
               hideCloseButton
           />
