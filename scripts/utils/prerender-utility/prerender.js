@@ -127,7 +127,7 @@ const attr = (/** @type {unknown} */ value) => String(value).replace(/&/g, '&amp
 
 /**
  * The head a page asked for, as the tags the application writes in the
- * browser (src/shared/hooks/useHead.ts): what its first effect finds there is
+ * browser (src/shared/seo/useHead.ts): what its first effect finds there is
  * what it would have written.
  * @param {{ meta?: any[], links?: any[], schemas?: any[] }} head
  * @returns {string[]}
