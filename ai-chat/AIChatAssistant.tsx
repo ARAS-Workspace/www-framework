@@ -19,18 +19,22 @@ import type {
   LanguagePack,
   MessageRequest,
 } from '@carbon/ai-chat';
-import type { DeepPartial } from '@carbon/ai-chat';
 import { InlineNotification, SkeletonPlaceholder } from '@carbon/react';
 
 import { useIsClient } from '@shared/lib/useIsClient';
-import { useLocale, translate } from '@shared/i18n';
+import { useLocale, useLang } from '@shared/i18n';
 import { isLightTheme, useTheme, type AppTheme } from '@shared/theme';
 
 import { AI_WORKER_ENDPOINT, AI_WORKER_ROUTES, TURNSTILE_SITE_KEY, isAiChatConfigured } from './config';
 import { clearSession, millisecondsUntilExpiry, readSession, writeSession } from './session';
 import { loadTurnstile } from './turnstile';
 import { usePersistedChatHistory, type ApiMessage } from './usePersistedChatHistory';
+import en from './lang/en.json';
+import tr from './lang/tr.json';
 import './AIChatAssistant.scss';
+
+// The text of the chat: one file for each language, read through useLang.
+const lang = { en, tr };
 
 /** The widget's own name for each Carbon theme. */
 const CARBON_THEME: Record<AppTheme, CarbonTheme> = {
@@ -93,23 +97,13 @@ const carbonLocale = (locale: string): string => (locale === 'tr' ? 'en' : local
 const plainCopy = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
 /**
- * Carbon ships an English pack only, so the Turkish UI chrome is supplied
- * here. Only the strings this page can actually surface are translated —
- * the rest fall back to the defaults.
+ * Carbon ships an English pack only, so the lang files carry Carbon's own UI
+ * chrome under "carbon": the strings this page can actually surface, in each
+ * language. The English file holds Carbon's own text for them, and the rest
+ * fall back to Carbon's defaults. A key Carbon's pack does not have fails the
+ * type check here.
  */
-const TURKISH_STRINGS: DeepPartial<LanguagePack> = {
-  input_placeholder: 'Bir şeyler yazın...',
-  input_ariaLabel: 'Sorunuzu yazın',
-  input_buttonLabel: 'Mesajı gönder',
-  input_sendingMessage: 'Mesaj gönderiliyor...',
-  input_stopResponse: 'Yanıtı durdur',
-  message_labelYou: 'Siz {timestamp}',
-  message_labelAssistant: '{actorName} {timestamp}',
-  messages_responseStopped: 'Yanıt durduruldu',
-  general_returnToAssistant: 'Sohbete dön',
-  conversationalSearch_streamingIncomplete: 'Bu yanıt tamamlanamadı. Lütfen tekrar deneyin.',
-  header_overflowMenu_options: 'Seçenekler',
-};
+type CarbonStrings = Pick<LanguagePack, keyof typeof en.carbon>;
 
 /**
  * Whether the conversation on screen can still be continued.
@@ -131,11 +125,20 @@ let conversationHalted = false;
  */
 const HALTING_ERRORS = ['INTEGRITY_VIOLATION', 'CONVERSATION_FULL', 'AGENT_UNAVAILABLE'];
 
-const AIChatAssistant: React.FC = () => {
+interface AIChatAssistantProps {
+  /**
+   * The first message of an empty conversation, in the language of the page.
+   * The page gives it: the sentence says whose site this is, and this module
+   * holds no text that names a site.
+   */
+  greeting: string;
+}
+
+const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting }) => {
   const isClient = useIsClient();
   const { locale } = useLocale();
   const { theme } = useTheme();
-  const t = translate(locale);
+  const t = useLang(lang);
 
   const { readHistoryItems, readApiContext, addTurn, clearHistory, isLoaded } =
     usePersistedChatHistory();
@@ -153,8 +156,8 @@ const AIChatAssistant: React.FC = () => {
     conversationHalted = value;
     setHaltedState(value);
   }, []);
-  const greetingRef = useRef(t.aiChat.greeting);
-  greetingRef.current = t.aiChat.greeting;
+  const greetingRef = useRef(greeting);
+  greetingRef.current = greeting;
   const turnstileRef = useRef<HTMLDivElement>(null);
   const widgetId = useRef<string | null>(null);
   // The turn currently streaming, and whether this instance is still mounted.
@@ -176,7 +179,8 @@ const AIChatAssistant: React.FC = () => {
   }, []);
 
   /**
-   * The Turkish chrome, rebuilt whenever the theme changes.
+   * Carbon's own chrome in the language of the page, rebuilt whenever the
+   * theme changes.
    *
    * Carbon keeps `strings` outside the config object it watches, but rebuilds
    * its derived language pack from the English default whenever anything in
@@ -188,8 +192,8 @@ const AIChatAssistant: React.FC = () => {
    * puts the pack back.
    */
   const chatStrings = useMemo(
-    () => (locale === 'tr' ? { ...TURKISH_STRINGS } : undefined),
-    [locale, theme, halted]
+    (): CarbonStrings => ({ ...t.carbon }),
+    [t.carbon, theme, halted]
   );
 
   const configured = isAiChatConfigured();
@@ -223,23 +227,23 @@ const AIChatAssistant: React.FC = () => {
         });
         if (!response.ok) {
           const body = (await response.json().catch(() => ({}))) as WorkerErrorBody;
-          failGate(body.error?.message ?? t.aiChat.errors.sessionFailed);
+          failGate(body.error?.message ?? t.errors.sessionFailed);
           return;
         }
         const { token, expiresAt } = (await response.json()) as { token: string; expiresAt: number };
         if (!writeSession(token, expiresAt)) {
           // The session is already spent. Re-rendering the challenge would only
           // earn another one just like it, so say so and stop.
-          setGateError(t.aiChat.errors.sessionFailed);
+          setGateError(t.errors.sessionFailed);
           return;
         }
         setSessionToken(token);
         setGateError(null);
       } catch {
-        failGate(t.aiChat.errors.network);
+        failGate(t.errors.network);
       }
     },
-    [t.aiChat.errors.network, t.aiChat.errors.sessionFailed]
+    [t.errors.network, t.errors.sessionFailed]
   );
 
   // Render the visible widget until a session exists. Turnstile cannot restyle
@@ -259,17 +263,17 @@ const AIChatAssistant: React.FC = () => {
           callback: (token: string) => {
             void openSession(token);
           },
-          'error-callback': () => setGateError(t.aiChat.errors.turnstile),
+          'error-callback': () => setGateError(t.errors.turnstile),
           'expired-callback': () => {
             if (window.turnstile && widgetId.current) window.turnstile.reset(widgetId.current);
           },
         });
       } catch {
-        setGateError(t.aiChat.errors.turnstile);
+        setGateError(t.errors.turnstile);
       }
     };
 
-    const disposeLoader = loadTurnstile(render, () => setGateError(t.aiChat.errors.turnstile));
+    const disposeLoader = loadTurnstile(render, () => setGateError(t.errors.turnstile));
 
     return () => {
       disposeLoader();
@@ -282,7 +286,7 @@ const AIChatAssistant: React.FC = () => {
       }
       widgetId.current = null;
     };
-  }, [isClient, configured, sessionToken, theme, openSession, t.aiChat.errors.turnstile]);
+  }, [isClient, configured, sessionToken, theme, openSession, t.errors.turnstile]);
 
   // Hand the session back before the worker refuses it. Without this the only
   // thing that discovers the hour is up is a real message, which is then spent
@@ -294,13 +298,13 @@ const AIChatAssistant: React.FC = () => {
     const remaining = millisecondsUntilExpiry();
     if (remaining === null) return;
     if (remaining <= 0) {
-      endSession(t.aiChat.errors.sessionExpired);
+      endSession(t.errors.sessionExpired);
       return;
     }
 
-    const timer = window.setTimeout(() => endSession(t.aiChat.errors.sessionExpired), remaining);
+    const timer = window.setTimeout(() => endSession(t.errors.sessionExpired), remaining);
     return () => window.clearTimeout(timer);
-  }, [sessionToken, endSession, t.aiChat.errors.sessionExpired]);
+  }, [sessionToken, endSession, t.errors.sessionExpired]);
 
   // The flag is raised in the effect body, not left to the initial ref value.
   // React runs setup, cleanup, then setup again on mount in development, so a
@@ -379,7 +383,7 @@ const AIChatAssistant: React.FC = () => {
       // to be replaced by the challenge, taking any message in it along.
       const token = readSession();
       if (token === null) {
-        endSession(t.aiChat.errors.sessionExpired);
+        endSession(t.errors.sessionExpired);
         return;
       }
 
@@ -443,7 +447,7 @@ const AIChatAssistant: React.FC = () => {
           if (response.status === 401) {
             // The session lapsed despite the timer — drop back to the gate and
             // explain there, not in a transcript that is about to be unmounted.
-            endSession(t.aiChat.errors.sessionExpired);
+            endSession(t.errors.sessionExpired);
             return;
           }
           // Three refusals are states, not faults: this conversation cannot be
@@ -453,7 +457,7 @@ const AIChatAssistant: React.FC = () => {
           // Nothing is erased here — clearing a conversation is the visitor's
           // to do, through "New conversation" in the header.
           if (body.error?.type !== undefined && HALTING_ERRORS.includes(body.error.type)) {
-            await fail(body.error.message ?? t.aiChat.errors.generic);
+            await fail(body.error.message ?? t.errors.generic);
             setHalted(true);
             return;
           }
@@ -462,7 +466,7 @@ const AIChatAssistant: React.FC = () => {
           // Show the reason itself when there is exactly one.
           const details = body.error?.details;
           await fail(
-            details?.length === 1 ? details[0].message : (body.error?.message ?? t.aiChat.errors.generic)
+            details?.length === 1 ? details[0].message : (body.error?.message ?? t.errors.generic)
           );
           return;
         }
@@ -521,7 +525,7 @@ const AIChatAssistant: React.FC = () => {
               // read from a status response — it is what separates a refusal
               // worth retrying from one that ends the conversation.
               const body = data as WorkerErrorBody;
-              streamError = body.error?.message ?? t.aiChat.errors.generic;
+              streamError = body.error?.message ?? t.errors.generic;
               streamHalts = body.error?.type !== undefined && HALTING_ERRORS.includes(body.error.type);
             }
           }
@@ -538,7 +542,7 @@ const AIChatAssistant: React.FC = () => {
           // it anyway would leave a transcript the worker's chain does not
           // recognise, and every later message in this conversation would be
           // rejected as a forgery.
-          await fail(t.aiChat.errors.incomplete);
+          await fail(t.errors.incomplete);
           return;
         }
 
@@ -628,24 +632,24 @@ const AIChatAssistant: React.FC = () => {
           }
           return;
         }
-        await fail(t.aiChat.errors.network);
+        await fail(t.errors.network);
       }
     },
     [
       addTurn,
       endSession,
       readApiContext,
-      t.aiChat.errors.generic,
-      t.aiChat.errors.incomplete,
-      t.aiChat.errors.network,
-      t.aiChat.errors.sessionExpired,
+      t.errors.generic,
+      t.errors.incomplete,
+      t.errors.network,
+      t.errors.sessionExpired,
     ]
   );
 
   if (!configured) {
     return (
       <div className="ai-chat">
-        <InlineNotification kind="info" lowContrast hideCloseButton title={t.aiChat.unavailable} subtitle={t.aiChat.unavailableHint} />
+        <InlineNotification kind="info" lowContrast hideCloseButton title={t.unavailable} subtitle={t.unavailableHint} />
       </div>
     );
   }
@@ -676,7 +680,7 @@ const AIChatAssistant: React.FC = () => {
               // one appears in place of a challenge the visitor is waiting on,
               // so it has to interrupt rather than queue behind other output.
               role="alert"
-              title={t.aiChat.errors.title}
+              title={t.errors.title}
               subtitle={gateError}
             />
           )}
@@ -704,9 +708,9 @@ const AIChatAssistant: React.FC = () => {
         shouldSanitizeHTML
         isReadonly={halted}
         strings={chatStrings}
-        assistantName={t.aiChat.assistantName}
+        assistantName={t.assistantName}
         header={{
-          title: t.aiChat.header.title,
+          title: t.header.title,
           showRestartButton: true,
           // The chat is embedded in the page with no launcher, so minimizing
           // it would leave an empty box and no way back.
