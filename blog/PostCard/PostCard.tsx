@@ -16,11 +16,11 @@ import { Tag } from '@carbon/react';
 import { Calendar, ArrowRight } from '@carbon/icons-react';
 
 import { useLocale } from '@shared/i18n';
-import type { BlogPostMeta } from './blog-types';
+import type { BlogPostMeta } from '../blog-types';
 import { toISO } from '@shared/lib/date-helpers';
-import { formatBlogDate } from './blog-helpers';
-import { getBlogStrings } from './blog-i18n';
-import './styles/PostCard.scss';
+import { formatBlogDate } from '../blog-helpers';
+import { getBlogStrings } from '../blog-i18n';
+import './PostCard.scss';
 
 export interface PostCardProps {
   meta: BlogPostMeta;

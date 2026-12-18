@@ -20,11 +20,11 @@ import { SEO, useSiteConfig, type Schema } from '@shared/seo';
 import { MDXPageRenderer } from '@shared/mdx';
 import { LoadingSpinner } from '@shared/ui/LoadingSpinner';
 import { toISO } from '@shared/lib/date-helpers';
-import { formatBlogDate } from './blog-helpers';
-import { getBlogStrings } from './blog-i18n';
-import { coverPath, type BlogPostMeta } from './blog-types';
-import { getPostBody } from './posts';
-import './styles/BlogPost.scss';
+import { formatBlogDate } from '../blog-helpers';
+import { getBlogStrings } from '../blog-i18n';
+import { coverPath, type BlogPostMeta } from '../blog-types';
+import { getPostBody } from '../posts';
+import './BlogPost.scss';
 
 export interface BlogPostProps {
   meta: BlogPostMeta;
