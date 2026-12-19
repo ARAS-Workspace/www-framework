@@ -31,8 +31,32 @@ import type { HistoryItem } from '@carbon/ai-chat';
  * registered once and read whatever is current when they run.
  */
 
-const HISTORY_STORAGE_KEY = 'emrearas-agent-history-items';
-const API_STORAGE_KEY = 'emrearas-agent-api-context';
+/** The names of the two entries the copies are stored in (see `storageNames`). */
+interface StorageNames {
+  historyKey: string;
+  apiKey: string;
+}
+
+/**
+ * The two entries, named from what the page gives the chat as `storageKey`:
+ * `<storageKey>-history-items` holds the transcript and
+ * `<storageKey>-api-context` the conversation as the worker sees it. This
+ * module holds no name of its own, because the name says whose site the
+ * conversation belongs to. A site that changes it leaves every stored
+ * conversation behind under the old one.
+ *
+ * An empty name throws. The chat is called from MDX, which the type check
+ * does not read, and a page that gave no name would otherwise store under
+ * "undefined-history-items" without a word.
+ */
+function storageNames(storageKey: string): StorageNames {
+  if (typeof storageKey !== 'string' || storageKey.length === 0) {
+    throw new Error(
+      'AIChatAssistant: storageKey is empty. The page that draws the chat names its stored history.'
+    );
+  }
+  return { historyKey: `${storageKey}-history-items`, apiKey: `${storageKey}-api-context` };
+}
 
 /** Worker-side message shape. */
 export interface ApiMessage {
@@ -109,14 +133,14 @@ const isHistoryItem = (item: unknown): boolean => {
  * is undone by the next turn completing in the other. The widget is built for
  * one tab at a time.
  */
-function writePair(context: ApiMessage[], items: HistoryItem[]): void {
+function writePair(names: StorageNames, context: ApiMessage[], items: HistoryItem[]): void {
   try {
-    localStorage.setItem(API_STORAGE_KEY, JSON.stringify(context));
-    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(items));
+    localStorage.setItem(names.apiKey, JSON.stringify(context));
+    localStorage.setItem(names.historyKey, JSON.stringify(items));
   } catch {
     try {
-      localStorage.removeItem(API_STORAGE_KEY);
-      localStorage.removeItem(HISTORY_STORAGE_KEY);
+      localStorage.removeItem(names.apiKey);
+      localStorage.removeItem(names.historyKey);
     } catch {
       // Storage is unavailable altogether; nothing was persisted to undo.
     }
@@ -124,9 +148,14 @@ function writePair(context: ApiMessage[], items: HistoryItem[]): void {
 }
 
 /**
- * @example const { readHistoryItems, readApiContext, addTurn } = usePersistedChatHistory();
+ * @param storageKey - The name the page gives the chat for its history (see
+ *   `storageNames`).
+ * @example const { readHistoryItems, readApiContext, addTurn } = usePersistedChatHistory('my-site-agent');
  */
-export const usePersistedChatHistory = (): UsePersistedChatHistoryReturn => {
+export const usePersistedChatHistory = (storageKey: string): UsePersistedChatHistoryReturn => {
+  // Two plain texts, so that the effect and the callbacks below can name what
+  // they depend on and are still registered once.
+  const { historyKey, apiKey } = storageNames(storageKey);
   // Only `isLoaded` is state: it gates the first render, everything else is
   // read through a callback that must see the newest value, not a rendered one.
   const [isLoaded, setIsLoaded] = useState(false);
@@ -136,8 +165,8 @@ export const usePersistedChatHistory = (): UsePersistedChatHistoryReturn => {
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    const storedHistory = readJson<HistoryItem>(HISTORY_STORAGE_KEY, isHistoryItem);
-    const storedContext = readJson<ApiMessage>(API_STORAGE_KEY, isApiMessage);
+    const storedHistory = readJson<HistoryItem>(historyKey, isHistoryItem);
+    const storedContext = readJson<ApiMessage>(apiKey, isApiMessage);
 
     if (storedHistory === null || storedContext === null) {
       // Corrupt or partially written — start clean rather than half-restored,
@@ -146,8 +175,8 @@ export const usePersistedChatHistory = (): UsePersistedChatHistoryReturn => {
       // with storage blocked would otherwise take the whole page down from
       // inside a mount effect.
       try {
-        localStorage.removeItem(HISTORY_STORAGE_KEY);
-        localStorage.removeItem(API_STORAGE_KEY);
+        localStorage.removeItem(historyKey);
+        localStorage.removeItem(apiKey);
       } catch {
         // Nothing to clean up; the refs already start empty.
       }
@@ -157,7 +186,7 @@ export const usePersistedChatHistory = (): UsePersistedChatHistoryReturn => {
     }
 
     setIsLoaded(true);
-  }, []);
+  }, [historyKey, apiKey]);
 
   const readHistoryItems = useCallback((): HistoryItem[] => historyItems.current, []);
 
@@ -169,19 +198,19 @@ export const usePersistedChatHistory = (): UsePersistedChatHistoryReturn => {
     // what ends it.
     apiContext.current = [...apiContext.current, ...messages];
     historyItems.current = [...historyItems.current, ...items];
-    writePair(apiContext.current, historyItems.current);
-  }, []);
+    writePair({ historyKey, apiKey }, apiContext.current, historyItems.current);
+  }, [historyKey, apiKey]);
 
   const clearHistory = useCallback((): void => {
     apiContext.current = [];
     historyItems.current = [];
     try {
-      localStorage.removeItem(HISTORY_STORAGE_KEY);
-      localStorage.removeItem(API_STORAGE_KEY);
+      localStorage.removeItem(historyKey);
+      localStorage.removeItem(apiKey);
     } catch {
       // Nothing to clean up.
     }
-  }, []);
+  }, [historyKey, apiKey]);
 
   return {
     readHistoryItems,

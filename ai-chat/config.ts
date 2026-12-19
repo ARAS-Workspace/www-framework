@@ -11,7 +11,7 @@
  */
 
 /**
- * Build-time configuration for the AI worker (ai-worker.emrearas.com).
+ * Build-time configuration for the AI worker.
  *
  * The endpoint follows the build mode rather than a separate mode flag:
  * `npm run dev` serves the dev worker, a production build the deployed one.

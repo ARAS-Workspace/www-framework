@@ -132,16 +132,23 @@ interface AIChatAssistantProps {
    * holds no text that names a site.
    */
   greeting: string;
+  /**
+   * The name the conversation is stored under in the visitor's browser, the
+   * same in every language of the page. The page gives it for the reason it
+   * gives the greeting: the name says whose site this is, and this module
+   * holds none. The history is kept in two entries that begin with it.
+   */
+  storageKey: string;
 }
 
-const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting }) => {
+const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey }) => {
   const isClient = useIsClient();
   const { locale } = useLocale();
   const { theme } = useTheme();
   const t = useLang(lang);
 
   const { readHistoryItems, readApiContext, addTurn, clearHistory, isLoaded } =
-    usePersistedChatHistory();
+    usePersistedChatHistory(storageKey);
 
   // Seeded from the module-scoped session so that remounting this component —
   // which happens whenever the visitor switches language, because the MDX body
