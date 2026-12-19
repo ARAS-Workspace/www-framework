@@ -16,6 +16,7 @@ import { Tag } from '@carbon/react';
 import { Calendar, ArrowRight } from '@carbon/icons-react';
 
 import { useLocale, useLang } from '@shared/i18n';
+import { useSiteConfig, languageTag } from '@shared/seo';
 import type { BlogPostMeta } from '../blog-types';
 import { toISO } from '@shared/lib/date-helpers';
 import { formatBlogDate } from '../blog-helpers';
@@ -32,6 +33,7 @@ export interface PostCardProps {
 
 const PostCard: React.FC<PostCardProps> = ({ meta }) => {
   const { locale, defaultLocale } = useLocale();
+  const site = useSiteConfig(locale);
   const s = useLang(lang);
   // A post that is not translated shows what it says in the site's default language.
   const seo = meta.seo[locale] ?? meta.seo[defaultLocale];
@@ -42,7 +44,7 @@ const PostCard: React.FC<PostCardProps> = ({ meta }) => {
         <div className="post-card__date">
           <Calendar size={16} />
           <time dateTime={toISO(meta.kv.createdAt)}>
-            {formatBlogDate(meta.kv.createdAt, locale)}
+            {formatBlogDate(meta.kv.createdAt, languageTag(site))}
           </time>
         </div>
 

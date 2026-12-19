@@ -11,19 +11,21 @@
  */
 
 import { toISO } from '@shared/lib/date-helpers';
-import type { Locale } from '@shared/i18n';
-
-const INTL_LOCALE: Record<Locale, string> = { tr: 'tr-TR', en: 'en-US' };
 
 /**
  * Format a `meta.json` kv date ('DD/MM/YYYY HH:mm', Istanbul time) as a
  * localized long date, e.g. '23 Temmuz 2026' / 'July 23, 2026'.
  * Falls back to the raw string if the date can't be parsed.
+ *
+ * @param kvDate - The date as the post's meta.json holds it
+ * @param language - The language and region to write it in, as a BCP 47 tag
+ *   ('tr-TR'). A site names its regions in its own identity, and the caller
+ *   takes the tag from there (`languageTag` of the SEO module).
  */
-export const formatBlogDate = (kvDate: string, locale: Locale): string => {
+export const formatBlogDate = (kvDate: string, language: string): string => {
   const date = new Date(toISO(kvDate));
   if (Number.isNaN(date.getTime())) return kvDate;
-  return new Intl.DateTimeFormat(INTL_LOCALE[locale] ?? 'en-US', {
+  return new Intl.DateTimeFormat(language, {
     day: 'numeric',
     month: 'long',
     year: 'numeric',

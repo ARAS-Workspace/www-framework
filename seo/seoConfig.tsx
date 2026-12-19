@@ -59,3 +59,10 @@ export const resolveSiteConfig = (config: SeoConfig, locale: Locale): SiteConfig
 
 /** The identity of the site in the given language, for a component. */
 export const useSiteConfig = (locale: Locale): SiteConfig => resolveSiteConfig(useSeoConfig(), locale);
+
+/**
+ * The language and region of an identity as a BCP 47 tag ('tr-TR'), the form
+ * `Intl` and `inLanguage` take. An identity names them the way Open Graph
+ * does, with an underscore ('tr_TR').
+ */
+export const languageTag = (site: Pick<SiteConfig, 'locale'>): string => site.locale.replace('_', '-');

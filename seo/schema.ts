@@ -1,5 +1,5 @@
 import type { Locale } from '@shared/i18n';
-import type { SiteConfig } from './seoConfig';
+import { languageTag, type SiteConfig } from './seoConfig';
 
 /** One node of structured data (JSON-LD), as a plain object. */
 export type SchemaNode = Record<string, unknown>;
@@ -39,7 +39,7 @@ export const createSchemaContext = (site: SiteConfig, locale: Locale): SchemaCon
     path ? `${site.url}${path.startsWith('/') ? path : `/${path}`}` : site.url;
   return {
     locale,
-    language: site.locale.replace('_', '-'),
+    language: languageTag(site),
     site,
     url,
     id: (fragment, path = '/') => `${url(path)}#${fragment}`,

@@ -7,5 +7,5 @@
  */
 export { default as SEO } from './SEO';
 export { ServerHeadContext, type HeadConfig } from './useHead';
-export { SeoProvider, useSiteConfig, type SeoConfig } from './seoConfig';
+export { SeoProvider, useSiteConfig, languageTag, type SeoConfig } from './seoConfig';
 export type { Schema } from './schema';

@@ -16,7 +16,7 @@ import { Grid, Column, Tag, Button } from '@carbon/react';
 import { Calendar, UserAvatar, ArrowLeft } from '@carbon/icons-react';
 
 import { useLocale, useLang } from '@shared/i18n';
-import { SEO, useSiteConfig, type Schema } from '@shared/seo';
+import { SEO, useSiteConfig, languageTag, type Schema } from '@shared/seo';
 import { MDXPageRenderer } from '@shared/mdx/MDXPageRenderer';
 import { LoadingSpinner } from '@shared/ui/LoadingSpinner';
 import { toISO } from '@shared/lib/date-helpers';
@@ -81,7 +81,7 @@ const BlogPost: React.FC<BlogPostProps> = ({ meta, body: Body, schemas }) => {
               <span className="blog-post__meta-item">
                 <Calendar size={16} />
                 <time dateTime={toISO(meta.kv.createdAt)}>
-                  {formatBlogDate(meta.kv.createdAt, locale)}
+                  {formatBlogDate(meta.kv.createdAt, languageTag(site))}
                 </time>
               </span>
               <span className="blog-post__meta-item">
