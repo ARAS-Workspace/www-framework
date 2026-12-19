@@ -1,20 +1,5 @@
 [
   {
-    "rule": 1,
-    "found": "src/shared/blog/posts.ts takes /src/pages/blog/posts/*/meta.json",
-    "open": "the blog registry reads the posts where the site keeps them"
-  },
-  {
-    "rule": 1,
-    "found": "src/shared/blog/posts.ts takes /src/pages/blog/posts/*/index.mdx",
-    "open": "the blog registry reads the posts where the site keeps them"
-  },
-  {
-    "rule": 1,
-    "found": "src/shared/blog/posts.ts takes /src/pages/blog/posts/*/index.en.mdx",
-    "open": "the blog registry reads the posts where the site keeps them"
-  },
-  {
     "rule": 2,
     "found": "src/local/layout/MainLayout/MainLayout.tsx takes @shared/theme/ThemeSwitcher.scss, past the door of src/shared/theme",
     "open": "the layout styles its theme switch with a sheet of the theme module"
