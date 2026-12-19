@@ -43,8 +43,11 @@ const NOT_FOUND_ROUTE = __NOT_FOUND_ROUTE__;
 // output cannot change under its URL → cache it for a year. Everything a
 // deploy rewrites in place — HTML, llms markdown, sitemap, public images —
 // must be revalidated, or a stale document would point at hashed chunks the
-// new deploy has already purged. `no-cache` is "store, but ask first": with
-// ETags that is a 304, not a re-download.
+// new deploy has already purged. `no-cache` is "store, but ask first". A file
+// is asked of the asset store with the request as it came, so one that has
+// not changed is a 304, not a re-download. A document and an llms text are
+// asked of the store by their path, without the visitor's validators, and
+// are sent whole each time.
 
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 const REVALIDATE = 'no-cache';
