@@ -11,17 +11,15 @@
  */
 
 /**
- * Content registry — the only module that knows where posts live on disk.
+ * The post registry: what a site's posts become once the site hands them
+ * over.
  *
- * Publishing a post is a filesystem act, not a code edit: drop a directory
- * under `src/pages/blog/posts/<slug>/` holding a `meta.json` and the MDX
- * bodies, and it appears. Move that directory elsewhere and it is unpublished.
- * There is no router entry to add, no wrapper component to write, and no
- * `draft` flag — git already tracks what exists.
- *
- * `tools/scripts/lib/route-sources.js` walks the same directory on the build side to
- * expand `/blog/:slug` into concrete prerendered routes. The two must agree on
- * the layout; this file and that one are the only places that encode it.
+ * A site reads its own posts from where it keeps them and calls
+ * `createPostRegistry` once with what it read: every `meta.json` by its
+ * path, and for each language the loaders of the bodies by their path (the
+ * two shapes `import.meta.glob` gives). The path of a post ends in
+ * `<slug>/<file>`, and that is all this module reads from it: it names no
+ * folder of a site.
  */
 
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
@@ -30,68 +28,72 @@ import type { Locale } from '@shared/i18n';
 import type { BlogPostFile, BlogPostMeta } from './blog-types';
 import { byCreatedDesc } from './blog-helpers';
 
-// Metadata is eager: it is small, and the listing page needs every post's
-// front matter up front to sort and paginate. Bodies stay lazy (below).
-const metaModules = import.meta.glob<BlogPostFile>('/src/pages/blog/posts/*/meta.json', {
-  eager: true,
-  import: 'default',
-});
-
-// Bodies are per-locale and lazy — one chunk per post per language, fetched
-// only when that post is opened.
-const bodyModules: Record<Locale, Record<string, () => Promise<unknown>>> = {
-  tr: import.meta.glob('/src/pages/blog/posts/*/index.mdx'),
-  en: import.meta.glob('/src/pages/blog/posts/*/index.en.mdx'),
-};
-
-/** '/src/pages/blog/posts/<slug>/meta.json' → '<slug>'. */
+/** '…/<slug>/meta.json' → '<slug>'. */
 const slugFromKey = (key: string): string => key.split('/').at(-2) ?? '';
 
-/** Every published post, newest first. */
-export const posts: BlogPostMeta[] = Object.entries(metaModules)
-  .map(([key, meta]) => ({ ...meta, slug: slugFromKey(key) }))
-  .sort((a, b) => byCreatedDesc(a.kv.createdAt, b.kv.createdAt));
+/** The loaders of the bodies of one language, by the path of each file. */
+type BodyLoaders = Record<string, () => Promise<unknown>>;
 
-const postsBySlug = new Map(posts.map((post) => [post.slug, post]));
-
-const bodiesBySlug: Record<Locale, Map<string, () => Promise<unknown>>> = {
-  tr: new Map(Object.entries(bodyModules.tr).map(([key, load]) => [slugFromKey(key), load])),
-  en: new Map(Object.entries(bodyModules.en).map(([key, load]) => [slugFromKey(key), load])),
-};
+export interface PostRegistry {
+  /** Every published post, newest first. */
+  posts: BlogPostMeta[];
+  /**
+   * Look up one post's metadata.
+   *
+   * @param slug - Slug from the route params; `undefined` is tolerated so
+   *   callers can pass `useParams()` output straight through.
+   */
+  getPost: (slug: string | undefined) => BlogPostMeta | undefined;
+  /**
+   * Lazy MDX body for a post, falling back to the Turkish original when a post
+   * has not been translated.
+   *
+   * @param slug   - The post's slug
+   * @param locale - Preferred language
+   * @returns The lazy component, or `null` when the post has no body at all.
+   */
+  getPostBody: (slug: string, locale: Locale) => LazyExoticComponent<ComponentType> | null;
+}
 
 /**
- * Look up one post's metadata.
+ * Build the registry of a site's posts.
  *
- * @param slug - Slug from the route params; `undefined` is tolerated so
- *   callers can pass `useParams()` output straight through.
+ * @param metaModules - Every post's `meta.json`, by the path of the file
+ * @param bodyModules - For each language, the loaders of the MDX bodies
  */
-export const getPost = (slug: string | undefined): BlogPostMeta | undefined =>
-  slug ? postsBySlug.get(slug) : undefined;
+export const createPostRegistry = (
+  metaModules: Record<string, BlogPostFile>,
+  bodyModules: Record<Locale, BodyLoaders>
+): PostRegistry => {
+  const posts: BlogPostMeta[] = Object.entries(metaModules)
+    .map(([key, meta]) => ({ ...meta, slug: slugFromKey(key) }))
+    .sort((a, b) => byCreatedDesc(a.kv.createdAt, b.kv.createdAt));
 
-// `lazy()` must return a stable component identity across renders — a fresh
-// one on every render would unmount and refetch the body each time.
-const bodyCache = new Map<string, LazyExoticComponent<ComponentType>>();
+  const postsBySlug = new Map(posts.map((post) => [post.slug, post]));
 
-/**
- * Lazy MDX body for a post, falling back to the Turkish original when a post
- * has not been translated.
- *
- * @param slug   - The post's slug
- * @param locale - Preferred language
- * @returns The lazy component, or `null` when the post has no body at all.
- */
-export const getPostBody = (
-  slug: string,
-  locale: Locale
-): LazyExoticComponent<ComponentType> | null => {
-  const cacheKey = `${locale}:${slug}`;
-  const cached = bodyCache.get(cacheKey);
-  if (cached) return cached;
+  const bodiesBySlug: Record<Locale, Map<string, () => Promise<unknown>>> = {
+    tr: new Map(Object.entries(bodyModules.tr).map(([key, load]) => [slugFromKey(key), load])),
+    en: new Map(Object.entries(bodyModules.en).map(([key, load]) => [slugFromKey(key), load])),
+  };
 
-  const load = bodiesBySlug[locale]?.get(slug) ?? bodiesBySlug.tr.get(slug);
-  if (!load) return null;
+  // `lazy()` must return a stable component identity across renders — a fresh
+  // one on every render would unmount and refetch the body each time.
+  const bodyCache = new Map<string, LazyExoticComponent<ComponentType>>();
 
-  const Body = lazy(load as () => Promise<{ default: ComponentType }>);
-  bodyCache.set(cacheKey, Body);
-  return Body;
+  return {
+    posts,
+    getPost: (slug) => (slug ? postsBySlug.get(slug) : undefined),
+    getPostBody: (slug, locale) => {
+      const cacheKey = `${locale}:${slug}`;
+      const cached = bodyCache.get(cacheKey);
+      if (cached) return cached;
+
+      const load = bodiesBySlug[locale]?.get(slug) ?? bodiesBySlug.tr.get(slug);
+      if (!load) return null;
+
+      const Body = lazy(load as () => Promise<{ default: ComponentType }>);
+      bodyCache.set(cacheKey, Body);
+      return Body;
+    },
+  };
 };

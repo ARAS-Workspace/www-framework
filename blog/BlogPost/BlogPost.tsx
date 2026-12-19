@@ -10,7 +10,7 @@
  * option) any later version. See <https://www.gnu.org/licenses/>.
  */
 
-import React, { Suspense } from 'react';
+import React, { Suspense, type ComponentType, type LazyExoticComponent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Grid, Column, Tag, Button } from '@carbon/react';
 import { Calendar, UserAvatar, ArrowLeft } from '@carbon/icons-react';
@@ -22,7 +22,6 @@ import { LoadingSpinner } from '@shared/ui/LoadingSpinner';
 import { toISO } from '@shared/lib/date-helpers';
 import { formatBlogDate } from '../blog-helpers';
 import { coverPath, type BlogPostMeta } from '../blog-types';
-import { getPostBody } from '../posts';
 import en from './lang/en.json';
 import tr from './lang/tr.json';
 import './BlogPost.scss';
@@ -32,17 +31,21 @@ const lang = { en, tr };
 
 export interface BlogPostProps {
   meta: BlogPostMeta;
+  /**
+   * The body of the post in the language of the page, or null when the post
+   * has none. The site reads its posts, and the page hands the body over.
+   */
+  body: LazyExoticComponent<ComponentType> | null;
   /** The structured data of the post. The site writes its own, and the page hands it over. */
   schemas?: readonly Schema[];
 }
 
-const BlogPost: React.FC<BlogPostProps> = ({ meta, schemas }) => {
+const BlogPost: React.FC<BlogPostProps> = ({ meta, body: Body, schemas }) => {
   const { locale } = useLocale();
   const navigate = useNavigate();
   const site = useSiteConfig(locale);
   const s = useLang(lang);
   const seo = meta.seo[locale] ?? meta.seo.tr;
-  const Body = getPostBody(meta.slug, locale);
 
   // Posts are attributed to the site owner unless the byline says otherwise.
   const author = meta.author ?? site.author.name;
