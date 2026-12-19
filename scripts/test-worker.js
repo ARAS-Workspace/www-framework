@@ -153,6 +153,14 @@ function expect(cond, detail) {
 const header = (r, name) => r.headers.get(name) || '';
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
+// The language and the theme a document says it is in: the attributes of its
+// <html> tag, where the build writes them. They are not looked for in the
+// whole document: a page names its other languages in its head
+// (hreflang="en"), so the text lang="en" stands in the Turkish document too.
+const htmlTag = (r) => r.body.match(/<html\b[^>]*>/)?.[0] ?? '';
+const langOf = (r) => htmlTag(r).match(/\slang="([^"]*)"/)?.[1] ?? 'no language';
+const themeOf = (r) => htmlTag(r).match(/\sdata-carbon-theme="([^"]*)"/)?.[1] ?? 'no';
+
 async function test(name, fn) {
   try {
     await fn();
@@ -174,8 +182,8 @@ async function run() {
   await test('default document is Turkish, white, no-cache, Vary set', async () => {
     const r = await probe('/');
     expect(r.status === 200, `status ${r.status}`);
-    expect(r.body.includes('lang="tr"'), 'lang is not tr');
-    expect(r.body.includes('data-carbon-theme="white"'), 'theme is not white');
+    expect(langOf(r) === 'tr', `the document is in ${langOf(r)}`);
+    expect(themeOf(r) === 'white', `the document is in the ${themeOf(r)} theme`);
     expect(header(r, 'content-language') === 'tr', `Content-Language ${header(r, 'content-language')}`);
     expect(header(r, 'cache-control') === 'no-cache', `Cache-Control ${header(r, 'cache-control')}`);
     expect(header(r, 'vary') === 'Accept, Cookie', `Vary ${header(r, 'vary')}`);
@@ -183,49 +191,49 @@ async function run() {
 
   await test('?locale=en switches the document', async () => {
     const r = await probe('/?locale=en');
-    expect(r.body.includes('lang="en"'), 'lang is not en');
+    expect(langOf(r) === 'en', `the document is in ${langOf(r)}`);
     expect(header(r, 'content-language') === 'en', `Content-Language ${header(r, 'content-language')}`);
   });
 
   await test('preferred_locale cookie switches the document', async () => {
     const r = await probe('/', { cookie: 'preferred_locale=en' });
-    expect(r.body.includes('lang="en"'), 'lang is not en');
+    expect(langOf(r) === 'en', `the document is in ${langOf(r)}`);
   });
 
   await test('explicit query outranks the cookie', async () => {
     const r = await probe('/?locale=tr', { cookie: 'preferred_locale=en' });
-    expect(r.body.includes('lang="tr"'), 'query did not win');
+    expect(langOf(r) === 'tr', `the query did not win: the document is in ${langOf(r)}`);
   });
 
   await test('unknown query locale falls through to the cookie', async () => {
     const r = await probe('/?locale=de', { cookie: 'preferred_locale=en' });
-    expect(r.body.includes('lang="en"'), 'did not fall to cookie');
+    expect(langOf(r) === 'en', `did not fall to the cookie: the document is in ${langOf(r)}`);
   });
 
   await test('unknown query locale without a cookie falls to the default', async () => {
     const r = await probe('/?locale=de');
-    expect(r.body.includes('lang="tr"'), 'did not fall to default');
+    expect(langOf(r) === 'tr', `did not fall to the default: the document is in ${langOf(r)}`);
   });
 
   await test('malformed locale cookie falls to the default', async () => {
     const r = await probe('/', { cookie: 'preferred_locale=enx' });
-    expect(r.body.includes('lang="tr"'), 'malformed cookie was honored');
+    expect(langOf(r) === 'tr', `the malformed cookie was honored: the document is in ${langOf(r)}`);
   });
 
   await test('preferred_theme=g100 switches the document', async () => {
     const r = await probe('/', { cookie: 'preferred_theme=g100' });
-    expect(r.body.includes('data-carbon-theme="g100"'), 'theme is not g100');
+    expect(themeOf(r) === 'g100', `the document is in the ${themeOf(r)} theme`);
   });
 
   await test('malformed theme cookie falls to the default, not a prefix match', async () => {
     const r = await probe('/', { cookie: 'preferred_theme=g100x' });
-    expect(r.body.includes('data-carbon-theme="white"'), 'g100x was prefix-matched');
+    expect(themeOf(r) === 'white', `g100x was prefix-matched: the document is in the ${themeOf(r)} theme`);
   });
 
   await test('theme and locale combine', async () => {
     const r = await probe('/', { cookie: 'preferred_theme=g100; preferred_locale=en' });
-    expect(r.body.includes('data-carbon-theme="g100"'), 'theme lost');
-    expect(r.body.includes('lang="en"'), 'locale lost');
+    expect(themeOf(r) === 'g100', `the theme is lost: the document is in the ${themeOf(r)} theme`);
+    expect(langOf(r) === 'en', `the locale is lost: the document is in ${langOf(r)}`);
   });
 
   section('1. llms endpoints — negotiated markdown, explicit 404 on a miss');
@@ -449,7 +457,7 @@ async function run() {
   await test('a real route resolves its variant', async () => {
     const r = await probe('/blog');
     expect(r.status === 200, `status ${r.status}`);
-    expect(r.body.includes('lang="tr"'), 'lang is not tr');
+    expect(langOf(r) === 'tr', `the document is in ${langOf(r)}`);
   });
 
   await test('a trailing slash is the same page', async () => {
@@ -460,8 +468,8 @@ async function run() {
 
   await test('the full matrix resolves: g100 + en on a subpage', async () => {
     const r = await probe('/privacy', { cookie: 'preferred_theme=g100; preferred_locale=en' });
-    expect(r.body.includes('data-carbon-theme="g100"'), 'theme lost');
-    expect(r.body.includes('lang="en"'), 'locale lost');
+    expect(themeOf(r) === 'g100', `the theme is lost: the document is in the ${themeOf(r)} theme`);
+    expect(langOf(r) === 'en', `the locale is lost: the document is in ${langOf(r)}`);
     expect(header(r, 'content-language') === 'en', `Content-Language ${header(r, 'content-language')}`);
   });
 
@@ -494,28 +502,28 @@ async function run() {
 
   await test('the not-found document is Turkish and white by default, and says so', async () => {
     const r = await probe('/tamamen-olmayan-bir-sayfa');
-    expect(r.body.includes('lang="tr"'), 'lang is not tr');
-    expect(r.body.includes('data-carbon-theme="white"'), 'theme is not white');
+    expect(langOf(r) === 'tr', `the document is in ${langOf(r)}`);
+    expect(themeOf(r) === 'white', `the document is in the ${themeOf(r)} theme`);
     expect(header(r, 'content-language') === 'tr', `Content-Language ${header(r, 'content-language')}`);
   });
 
   await test('the not-found document follows the locale cookie, header and document alike', async () => {
     const r = await probe('/tamamen-olmayan-bir-sayfa', { cookie: 'preferred_locale=en' });
     expect(r.status === 404, `status ${r.status}`);
-    expect(r.body.includes('lang="en"'), 'lang is not en');
+    expect(langOf(r) === 'en', `the document is in ${langOf(r)}`);
     expect(header(r, 'content-language') === 'en', `Content-Language ${header(r, 'content-language')}`);
   });
 
   await test('?locale= reaches the not-found document', async () => {
     const r = await probe('/tamamen-olmayan-bir-sayfa?locale=en');
-    expect(r.body.includes('lang="en"'), 'lang is not en');
+    expect(langOf(r) === 'en', `the document is in ${langOf(r)}`);
     expect(header(r, 'content-language') === 'en', `Content-Language ${header(r, 'content-language')}`);
   });
 
   await test('the not-found document follows the theme cookie', async () => {
     const r = await probe('/tamamen-olmayan-bir-sayfa', { cookie: 'preferred_theme=g100; preferred_locale=en' });
-    expect(r.body.includes('data-carbon-theme="g100"'), 'theme lost');
-    expect(r.body.includes('lang="en"'), 'locale lost');
+    expect(themeOf(r) === 'g100', `the theme is lost: the document is in the ${themeOf(r)} theme`);
+    expect(langOf(r) === 'en', `the locale is lost: the document is in ${langOf(r)}`);
   });
 
   await test('an unknown post, a nested path and a trailing slash are 404s as well', async () => {
