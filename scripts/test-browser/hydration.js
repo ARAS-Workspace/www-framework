@@ -19,13 +19,18 @@
  * The documents are React's server render, written at build time. In the
  * browser the application adopts each as it stands. When it cannot, React
  * throws the served part away and draws it again, and a visitor sees the page
- * replaced under their eyes. The suite opens every page and follows two
- * things, neither of which knows what a page holds:
+ * replaced under their eyes. The suite opens every page and follows three
+ * things, none of which knows what a page holds:
  *
  *   the console      every error the page writes or throws
  *   the boundaries   the parts (Suspense boundaries) the document was served
  *                    with, and whether React still holds each of them once
  *                    the page has gone quiet
+ *   the document     the language and the theme the served document says it
+ *                    is in (the two attributes the build writes on its
+ *                    <html> tag), against those of the visitor: a walk that
+ *                    is served the default document every time opens that
+ *                    one alone and finds no fault in the others
  *
  * The matrix: what can go wrong, and where it shows in a production build.
  * Measured kind by kind with React 19.2, each produced once in a page.
@@ -114,9 +119,10 @@ const BOUNDARY = /^\$[?!~]?$/;
 // ── The watch ────────────────────────────────────────────────────────────────
 
 /**
- * What the pages of the running test wrote or threw, and the documents the
- * walk expects no page behind, by its TestInfo.
- * @type {WeakMap<object, { errors: string[], missing: Set<string> }>}
+ * What the pages of the running test wrote or threw, the documents the walk
+ * expects no page behind, and the language and the theme of its visitor, by
+ * its TestInfo.
+ * @type {WeakMap<object, { errors: string[], missing: Set<string>, language: string, theme: string }>}
  */
 const heard = new WeakMap();
 
@@ -133,7 +139,7 @@ export const test = base.extend({
       const origin = new URL(baseURL).origin;
       const errors = [];
       const missing = new Set();
-      heard.set(testInfo, { errors, missing });
+      heard.set(testInfo, { errors, missing, language, theme });
       if (language !== DEFAULT_LOCALE) await context.addCookies([{ name: LOCALE_COOKIE, value: language, url: baseURL }]);
       if (theme !== DEFAULT_THEME) await context.addCookies([{ name: THEME_COOKIE, value: theme, url: baseURL }]);
 
@@ -175,17 +181,25 @@ export const test = base.extend({
  *
  * A page answers 200. An address no page stands behind answers 404 with the
  * not-found document, which is taken over like any other: `answers` says
- * which of the two the address is.
+ * which of the two the address is. Either is served in the language and the
+ * theme of the visitor.
  * @param {import('@playwright/test').Page} page
  * @param {string} address
  * @param {{ answers?: number }} [expected]
  * @returns {Promise<string[]>}
  */
 export async function takenOver(page, address, { answers = 200 } = {}) {
-  const { errors, missing } = heard.get(base.info());
+  const { errors, missing, language, theme } = heard.get(base.info());
   // The document as served, read apart from the page.
   const response = await page.request.get(address);
-  const served = (await response.text()).match(/<!--\$[?!~]?-->/g)?.length ?? 0;
+  const text = await response.text();
+  const served = text.match(/<!--\$[?!~]?-->/g)?.length ?? 0;
+  // The language and the theme the document says it is in.
+  const tag = text.match(/<html\b[^>]*>/)?.[0] ?? '';
+  const written = {
+    language: tag.match(/\slang="([^"]*)"/)?.[1] ?? 'no language',
+    theme: tag.match(/\sdata-carbon-theme="([^"]*)"/)?.[1] ?? 'no',
+  };
   if (answers === 404) missing.add(response.url());
 
   await page.goto(address);
@@ -200,6 +214,9 @@ export async function takenOver(page, address, { answers = 200 } = {}) {
 
   const found = [...errors];
   if (response.status() !== answers) found.push(`answered ${response.status()}: the address was expected to answer ${answers}`);
+  if (written.language !== language || written.theme !== theme) {
+    found.push(`served another document: it is in ${written.language}, in the ${written.theme} theme, and the visitor reads in ${language}, in the ${theme} theme`);
+  }
   if (held < served) found.push(`drawn again: React holds ${held} of the ${served} parts the document was served with`);
   return found;
 }
