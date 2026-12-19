@@ -17,9 +17,10 @@
  * A site reads its own posts from where it keeps them and calls
  * `createPostRegistry` once with what it read: every `meta.json` by its
  * path, and for each language the loaders of the bodies by their path (the
- * two shapes `import.meta.glob` gives). The path of a post ends in
- * `<slug>/<file>`, and that is all this module reads from it: it names no
- * folder of a site.
+ * two shapes `import.meta.glob` gives). With them it names the language a
+ * post falls back to. The path of a post ends in `<slug>/<file>`, and that
+ * is all this module reads from it: it names no folder and no language of a
+ * site.
  */
 
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
@@ -45,8 +46,8 @@ export interface PostRegistry {
    */
   getPost: (slug: string | undefined) => BlogPostMeta | undefined;
   /**
-   * Lazy MDX body for a post, falling back to the Turkish original when a post
-   * has not been translated.
+   * Lazy MDX body for a post, falling back to the body in the site's default
+   * language when a post has not been translated.
    *
    * @param slug   - The post's slug
    * @param locale - Preferred language
@@ -60,10 +61,13 @@ export interface PostRegistry {
  *
  * @param metaModules - Every post's `meta.json`, by the path of the file
  * @param bodyModules - For each language, the loaders of the MDX bodies
+ * @param defaultLocale - The language a post falls back to where it has no
+ *   body in the one that is asked for
  */
 export const createPostRegistry = (
   metaModules: Record<string, BlogPostFile>,
-  bodyModules: Record<Locale, BodyLoaders>
+  bodyModules: Record<Locale, BodyLoaders>,
+  defaultLocale: Locale
 ): PostRegistry => {
   const posts: BlogPostMeta[] = Object.entries(metaModules)
     .map(([key, meta]) => ({ ...meta, slug: slugFromKey(key) }))
@@ -71,10 +75,13 @@ export const createPostRegistry = (
 
   const postsBySlug = new Map(posts.map((post) => [post.slug, post]));
 
-  const bodiesBySlug: Record<Locale, Map<string, () => Promise<unknown>>> = {
-    tr: new Map(Object.entries(bodyModules.tr).map(([key, load]) => [slugFromKey(key), load])),
-    en: new Map(Object.entries(bodyModules.en).map(([key, load]) => [slugFromKey(key), load])),
-  };
+  // One map for each language the site handed over, whichever they are.
+  const bodiesBySlug = Object.fromEntries(
+    Object.entries(bodyModules).map(([locale, loaders]) => [
+      locale,
+      new Map(Object.entries(loaders).map(([key, load]) => [slugFromKey(key), load])),
+    ])
+  ) as Record<Locale, Map<string, () => Promise<unknown>>>;
 
   // `lazy()` must return a stable component identity across renders — a fresh
   // one on every render would unmount and refetch the body each time.
@@ -88,7 +95,7 @@ export const createPostRegistry = (
       const cached = bodyCache.get(cacheKey);
       if (cached) return cached;
 
-      const load = bodiesBySlug[locale]?.get(slug) ?? bodiesBySlug.tr.get(slug);
+      const load = bodiesBySlug[locale]?.get(slug) ?? bodiesBySlug[defaultLocale]?.get(slug);
       if (!load) return null;
 
       const Body = lazy(load as () => Promise<{ default: ComponentType }>);

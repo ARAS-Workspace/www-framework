@@ -31,9 +31,10 @@ export interface PostCardProps {
 }
 
 const PostCard: React.FC<PostCardProps> = ({ meta }) => {
-  const { locale } = useLocale();
+  const { locale, defaultLocale } = useLocale();
   const s = useLang(lang);
-  const seo = meta.seo[locale] ?? meta.seo.tr;
+  // A post that is not translated shows what it says in the site's default language.
+  const seo = meta.seo[locale] ?? meta.seo[defaultLocale];
 
   return (
     <article className="post-card">
