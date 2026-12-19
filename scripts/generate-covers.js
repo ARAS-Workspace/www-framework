@@ -51,7 +51,8 @@ const OUT_DIR = path.join(ROOT, 'public/assets/blog');
 // The locales and the author are the site's own values. The author of a post
 // that names none is the site's, where the application takes it too
 // (meta.author ?? site.author.name, with the site's SEO identity).
-const LOCALES = readSite(ROOT).locales;
+const site = readSite(ROOT);
+const LOCALES = site.locales;
 const SEO_FILE = 'src/local/seo/seo.json';
 const OWNER = JSON.parse(readFileSync(path.join(ROOT, SEO_FILE), 'utf8')).author?.name;
 if (typeof OWNER !== 'string' || OWNER.length === 0) {
@@ -88,7 +89,7 @@ const formatTags = (tags) => (Array.isArray(tags) ? tags.filter(Boolean).join(' 
 
 /** Map a post's meta.json to the renderer's field values for one locale. */
 function valuesFor(meta, locale) {
-  const seo = meta.seo?.[locale] ?? meta.seo?.tr ?? {};
+  const seo = meta.seo?.[locale] ?? meta.seo?.[site.defaultLocale] ?? {};
   return {
     title: seo.title ?? '',
     description: seo.description ?? '',

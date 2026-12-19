@@ -69,13 +69,13 @@ const LOCALES = site.locales.map((locale) => ({
  *
  * @param {string} outPath  The generated llms file.
  * @param {string} dir      The post directory (holds meta.json).
- * @param {string} locale   Which seo title to use.
+ * @param {string} locale   Which seo title to use: the default locale's where the post has none in it.
  */
 function injectTitle(outPath, dir, locale) {
   const metaPath = path.join(dir, 'meta.json');
   if (!existsSync(metaPath)) return; // MDX page without meta.json — leave as is
   const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
-  const title = meta.seo?.[locale]?.title ?? meta.seo?.tr?.title;
+  const title = meta.seo?.[locale]?.title ?? meta.seo?.[site.defaultLocale]?.title;
   if (!title) return;
 
   const text = readFileSync(outPath, 'utf8');
