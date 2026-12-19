@@ -29,9 +29,11 @@ const lang = { en, tr };
 
 export interface PostCardProps {
   meta: BlogPostMeta;
+  /** The time zone the dates of the post are written in. The site names it, and the page hands it over. */
+  timeZone: string;
 }
 
-const PostCard: React.FC<PostCardProps> = ({ meta }) => {
+const PostCard: React.FC<PostCardProps> = ({ meta, timeZone }) => {
   const { locale, defaultLocale } = useLocale();
   const site = useSiteConfig(locale);
   const s = useLang(lang);
@@ -43,8 +45,8 @@ const PostCard: React.FC<PostCardProps> = ({ meta }) => {
       <Link to={`/blog/${meta.slug}`} className="post-card__link">
         <div className="post-card__date">
           <Calendar size={16} />
-          <time dateTime={toISO(meta.kv.createdAt)}>
-            {formatBlogDate(meta.kv.createdAt, languageTag(site))}
+          <time dateTime={toISO(meta.kv.createdAt, timeZone)}>
+            {formatBlogDate(meta.kv.createdAt, languageTag(site), timeZone)}
           </time>
         </div>
 

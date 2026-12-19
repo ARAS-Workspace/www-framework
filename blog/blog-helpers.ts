@@ -10,33 +10,38 @@
  * option) any later version. See <https://www.gnu.org/licenses/>.
  */
 
-import { toISO } from '@shared/lib/date-helpers';
+import { toISO, toPlainISO } from '@shared/lib/date-helpers';
 
 /**
- * Format a `meta.json` kv date ('DD/MM/YYYY HH:mm', Istanbul time) as a
- * localized long date, e.g. '23 Temmuz 2026' / 'July 23, 2026'.
+ * Format a `meta.json` kv date ('DD/MM/YYYY HH:mm', in the site's time zone)
+ * as a localized long date, e.g. '23 Temmuz 2026' / 'July 23, 2026'.
  * Falls back to the raw string if the date can't be parsed.
  *
  * @param kvDate - The date as the post's meta.json holds it
  * @param language - The language and region to write it in, as a BCP 47 tag
  *   ('tr-TR'). A site names its regions in its own identity, and the caller
  *   takes the tag from there (`languageTag` of the SEO module).
+ * @param timeZone - The zone the date is written in ('Europe/Istanbul'). A
+ *   site names its own in its values, and its pages hand it down.
  */
-export const formatBlogDate = (kvDate: string, language: string): string => {
-  const date = new Date(toISO(kvDate));
+export const formatBlogDate = (kvDate: string, language: string, timeZone: string): string => {
+  const date = new Date(toISO(kvDate, timeZone));
   if (Number.isNaN(date.getTime())) return kvDate;
   return new Intl.DateTimeFormat(language, {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
-    // Istanbul's day wherever the page is rendered or read: the kv date is
-    // Istanbul time, and a clock in another zone would show another day.
-    timeZone: 'Europe/Istanbul',
+    // The day of the site's zone wherever the page is rendered or read: the
+    // kv date is written in that zone, and a clock in another would show
+    // another day.
+    timeZone,
   }).format(date);
 };
 
 /**
- * Comparator for sorting posts newest-first by their kv `createdAt`.
- * ISO 8601 strings compare lexicographically in chronological order.
+ * Comparator for sorting posts newest-first by their kv `createdAt`. The
+ * dates of a site are written in one zone, so they are compared as they are
+ * written: in ISO 8601 form they compare lexicographically in the order of
+ * time.
  */
-export const byCreatedDesc = (a: string, b: string): number => toISO(b).localeCompare(toISO(a));
+export const byCreatedDesc = (a: string, b: string): number => toPlainISO(b).localeCompare(toPlainISO(a));

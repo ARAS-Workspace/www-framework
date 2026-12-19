@@ -30,7 +30,7 @@ export interface BlogPostSeo {
 }
 
 export interface BlogPostFile {
-  /** Istanbul wall-clock stamps, 'DD/MM/YYYY HH:mm'. Shared across locales. */
+  /** Wall-clock stamps in the site's time zone, 'DD/MM/YYYY HH:mm'. Shared across locales. */
   kv: { createdAt: string; updatedAt: string };
   /** Byline. Optional — omit it and the post is attributed to the site owner.
    *  Shared across locales. */

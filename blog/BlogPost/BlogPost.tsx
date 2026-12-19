@@ -38,9 +38,11 @@ export interface BlogPostProps {
   body: LazyExoticComponent<ComponentType> | null;
   /** The structured data of the post. The site writes its own, and the page hands it over. */
   schemas?: readonly Schema[];
+  /** The time zone the dates of the post are written in. The site names it, and the page hands it over. */
+  timeZone: string;
 }
 
-const BlogPost: React.FC<BlogPostProps> = ({ meta, body: Body, schemas }) => {
+const BlogPost: React.FC<BlogPostProps> = ({ meta, body: Body, schemas, timeZone }) => {
   const { locale, defaultLocale } = useLocale();
   const navigate = useNavigate();
   const site = useSiteConfig(locale);
@@ -80,8 +82,8 @@ const BlogPost: React.FC<BlogPostProps> = ({ meta, body: Body, schemas }) => {
             <div className="blog-post__meta">
               <span className="blog-post__meta-item">
                 <Calendar size={16} />
-                <time dateTime={toISO(meta.kv.createdAt)}>
-                  {formatBlogDate(meta.kv.createdAt, languageTag(site))}
+                <time dateTime={toISO(meta.kv.createdAt, timeZone)}>
+                  {formatBlogDate(meta.kv.createdAt, languageTag(site), timeZone)}
                 </time>
               </span>
               <span className="blog-post__meta-item">
