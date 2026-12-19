@@ -99,7 +99,7 @@ const RULE_COUNT = Object.keys(RULES).length;
  * under src/shared, once. A module takes only from the steps below its own.
  */
 const STEPS = [
-  ['i18n', 'lib', 'styles', 'types'],
+  ['i18n', 'lib', 'styles'],
   ['seo', 'theme', 'ui'],
   ['mdx'],
   ['ai-chat', 'blog', 'errors', 'games'],
