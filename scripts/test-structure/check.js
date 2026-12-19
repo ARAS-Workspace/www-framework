@@ -367,6 +367,9 @@ for (const dir of [...DIRS].filter((entry) => path.posix.basename(entry) === 'la
     keys[name] = held.map((leaf) => leaf.key).sort().join(' ');
     const other = held.find((leaf) => typeof leaf.value !== 'string');
     if (other !== undefined) found[6].add(`${dir}/${name} holds a value that is not a text: ${other.key || 'the file itself'}`);
+    // A key with no text behind it is a text that is missing.
+    const empty = held.find((leaf) => typeof leaf.value === 'string' && leaf.value.trim() === '');
+    if (empty !== undefined) found[6].add(`${dir}/${name} holds an empty text: ${empty.key}`);
   }
   if (new Set(Object.values(keys)).size > 1) found[6].add(`${dir}: its files do not hold the same keys`);
 }
