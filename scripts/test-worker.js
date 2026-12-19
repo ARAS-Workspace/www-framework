@@ -29,7 +29,7 @@
  *
  * A last section holds what a search engine is told: the address a document
  * names for itself, the site map and what the worker serves at that address
- * agree.
+ * agree, and both list the languages in one order, the default one first.
  *
  * Usage:
  *   npm run prod           # the suite tests the build output — build first
@@ -599,6 +599,11 @@ async function run() {
   // the bare address is the default language's, and another language stands
   // behind ?locale=, the lever the worker reads.
   const addressOf = (route, locale) => `${ORIGIN}${route}${locale === SITE.defaultLocale ? '' : `?locale=${locale}`}`;
+  // The order the languages are listed in, wherever the site lists them: the
+  // default one first, then the others, and x-default after them. The
+  // application writes the list into a document and the build tools write it
+  // into the site map, each from its own reading of the site.
+  const LISTED = [SITE.defaultLocale, ...SITE.locales.filter((locale) => locale !== SITE.defaultLocale), 'x-default'].join(', ');
   // The attributes a tag is written with.
   const attributes = (text) => Object.fromEntries([...text.matchAll(/([\w:-]+)="([^"]*)"/g)].map((held) => [held[1], held[2]]));
   // The tags of a kind in a document, each as its attributes.
@@ -616,6 +621,8 @@ async function run() {
         expect(canonical.length === 1 && canonical[0] === own, `${at}: canonical ${canonical.join(', ') || 'none'}, not ${own}`);
         const alternates = links.filter((link) => link.rel === 'alternate' && link.hreflang);
         expect(alternates.length === SITE.locales.length + 1, `${at}: ${alternates.length} alternates for ${SITE.locales.length} languages and x-default`);
+        const order = alternates.map((link) => link.hreflang).join(', ');
+        expect(order === LISTED, `${at}: the alternates stand as ${order}, not as ${LISTED}`);
         for (const other of SITE.locales) {
           const named = alternates.find((link) => link.hreflang === other)?.href;
           expect(named === addressOf(route, other), `${at}: the alternate of ${other} is ${named}`);
@@ -643,6 +650,8 @@ async function run() {
       expect(own.length === 1, `${route}: ${own.length} entries`);
       const { alternates } = own[0];
       expect(Object.keys(alternates).length === SITE.locales.length + 1, `${route}: ${Object.keys(alternates).length} alternates`);
+      const order = Object.keys(alternates).join(', ');
+      expect(order === LISTED, `${route}: the alternates stand as ${order}, not as ${LISTED}`);
       for (const locale of SITE.locales) {
         expect(alternates[locale] === addressOf(route, locale), `${route}: the alternate of ${locale} is ${alternates[locale]}`);
       }
