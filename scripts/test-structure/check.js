@@ -18,11 +18,11 @@
  * a component in a folder that carries its name, or a module that does one
  * job. Code outside a unit takes what it needs through the door and names no
  * other file of the folder. A folder without a door that groups units is a
- * family. The shared modules (src/shared) take nothing of the site. A text
- * stands in a lang folder beside the code that reads it, one file for each
- * language.
+ * family. The shared modules (src/shared) take nothing of the site, and
+ * from each other they take in one direction only. A text stands in a lang
+ * folder beside the code that reads it, one file for each language.
  *
- * Eight things are checked, each reported under its own name:
+ * Nine things are checked, each reported under its own name:
  *
  *   1. the shared modules take nothing of the site
  *   2. from outside a unit only its door is taken
@@ -32,6 +32,7 @@
  *   6. a lang folder holds one file for each language, with the same keys
  *   7. a folder with a capitalised name has a door
  *   8. no text is read out of a central bundle
+ *   9. a shared module takes only from the steps below its own
  *
  * What counts as a unit: a folder with a door under src/shared or src/local,
  * and any folder with a capitalised name. A page folder (src/pages/...) is
@@ -39,6 +40,15 @@
  * A page may still keep a lang folder of its own, and its components folder
  * follows the rule. The entry files and the router are outside the fifth
  * check.
+ *
+ * The steps. Every folder directly under src/shared is a module, and STEPS
+ * (below) gives each of them a step, lowest first. A module takes from the
+ * steps below its own: never from its own step and never from one above.
+ * So no two modules take from each other, and what a module is built on
+ * can be read off the table. A module gets its step in the change that
+ * adds it and leaves the table in the change that removes it: a folder
+ * without a step fails the check, and so do a step that names no folder
+ * and a file that stands directly under src/shared.
  *
  * not-yet.json, beside this file, lists what breaks a rule today and is
  * known. The list cuts both ways: something found that the list does not
@@ -80,7 +90,20 @@ const RULES = {
   6: 'a lang folder holds one file for each language, with the same keys',
   7: 'a folder with a capitalised name has a door',
   8: 'no text is read out of a central bundle',
+  9: 'a shared module takes only from the steps below its own',
 };
+const RULE_COUNT = Object.keys(RULES).length;
+
+/**
+ * The steps the shared modules stand on, lowest first: every folder directly
+ * under src/shared, once. A module takes only from the steps below its own.
+ */
+const STEPS = [
+  ['i18n', 'lib', 'styles', 'types'],
+  ['seo', 'theme', 'ui'],
+  ['mdx'],
+  ['ai-chat', 'blog', 'errors', 'games'],
+];
 
 const log = (msg) => console.log(`[test-structure] ${msg}`);
 const section = (title) => console.log(`\n── ${title} ${'─'.repeat(Math.max(1, 66 - title.length))}`);
@@ -195,7 +218,7 @@ for (const importer of FILES) {
   }
 }
 
-// ── The eight checks ─────────────────────────────────────────────────────────
+// ── The checks ───────────────────────────────────────────────────────────────
 
 /** What breaks each rule, as the line it is reported and listed under. */
 const found = Object.fromEntries(Object.keys(RULES).map((rule) => [rule, new Set()]));
@@ -296,6 +319,38 @@ for (const file of FILES) {
   if (/^[ \t]*import\s[^'";]*\btranslate\b[^'";]*\sfrom\s/m.test(read(file))) found[8].add(`${file} imports translate`);
 }
 
+// 9. A shared module takes only from the steps below its own.
+const SHARED_DIR = SHARED.slice(0, -1);
+const MODULES = [...DIRS].filter((dir) => path.posix.dirname(dir) === SHARED_DIR).map((dir) => path.posix.basename(dir)).sort();
+const stepOf = new Map();
+for (const [at, names] of STEPS.entries()) {
+  for (const name of names) {
+    if (stepOf.has(name)) found[9].add(`the steps name ${name} twice`);
+    else stepOf.set(name, at + 1);
+  }
+}
+for (const name of MODULES) {
+  if (!stepOf.has(name)) found[9].add(`${SHARED}${name} has no step`);
+}
+for (const name of stepOf.keys()) {
+  if (!MODULES.includes(name)) found[9].add(`the steps name ${name}, which is no folder under ${SHARED_DIR}`);
+}
+for (const file of FILES) {
+  if (path.posix.dirname(file) === SHARED_DIR) found[9].add(`${file} stands in no module`);
+}
+/** The shared module a path stands in, or null outside src/shared. */
+const moduleOf = (target) => (target.startsWith(SHARED) ? target.slice(SHARED.length).split('/')[0] : null);
+for (const take of TAKES) {
+  const from = moduleOf(take.importer);
+  const to = moduleOf(take.file ?? take.glob);
+  // A folder without a step is said above, once, not with every path it takes.
+  if (from === null || to === null || from === to || !stepOf.has(from) || !stepOf.has(to)) continue;
+  const [own, other] = [stepOf.get(from), stepOf.get(to)];
+  if (other >= own) {
+    found[9].add(`${take.importer} takes ${take.specifier}: ${from} is on step ${own} and takes from ${to} on step ${other}`);
+  }
+}
+
 // ── What is known, and the verdict ───────────────────────────────────────────
 
 const LIST = 'tools/scripts/test-structure/not-yet.json';
@@ -310,7 +365,7 @@ try {
 }
 for (const [at, entry] of known.entries()) {
   if (!(entry && String(entry.rule) in RULES && typeof entry.found === 'string' && typeof entry.open === 'string')) {
-    unreadable.push(`${LIST}: entry ${at + 1} does not hold a rule from 1 to 8, what was found and why it is open`);
+    unreadable.push(`${LIST}: entry ${at + 1} does not hold a rule from 1 to ${RULE_COUNT}, what was found and why it is open`);
   }
 }
 const sameEntry = (a, b) => a && b && String(a.rule) === String(b.rule) && a.found === b.found;
@@ -326,6 +381,7 @@ let exceptions = 0;
 section('what is read');
 const languages = LANGUAGES.map((name) => name.replace(/\.json$/, '')).join(', ') || 'none';
 console.log(`  ${FILES.length} files under src/, ${TAKES.length} project paths taken, ${UNITS.length} units, languages: ${languages}`);
+console.log(`  ${MODULES.length} shared modules on ${STEPS.length} steps`);
 for (const line of [...LOST, ...unreadable]) console.log(`  ✗ ${line}`);
 if (LOST.length + unreadable.length > 0) differ += 1;
 
@@ -349,5 +405,5 @@ for (const rule of Object.keys(RULES)) {
 }
 
 console.log('');
-log(`${hold} of ${Object.keys(RULES).length} hold, ${differ} differ, ${exceptions} known in not-yet.json`);
+log(`${hold} of ${RULE_COUNT} hold, ${differ} differ, ${exceptions} known in not-yet.json`);
 process.exit(differ === 0 ? 0 : 1);
