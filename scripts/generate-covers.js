@@ -14,7 +14,7 @@
 /**
  * Generate a per-locale OG cover for every blog post.
  *
- *   node tools/scripts/generate-covers.js            → all posts, tr + en
+ *   node tools/scripts/generate-covers.js            → all posts, every locale of the site
  *   node tools/scripts/generate-covers.js <slug> …   → only the named posts
  *
  * Covers are a **build artifact**, not committed source. This reads each post's
@@ -42,13 +42,21 @@ import { fileURLToPath } from 'node:url';
 
 import { config } from './og/og.config.js';
 import { createRenderer } from './og/lib/render.js';
+import { readSite } from './lib/site.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const OG_DIR = path.join(ROOT, 'tools/scripts/og');
 const POSTS_DIR = path.join(ROOT, 'src/pages/blog/posts');
 const OUT_DIR = path.join(ROOT, 'public/assets/blog');
-const LOCALES = ['tr', 'en'];
-const OWNER = 'Rıza Emre ARAS'; // author fallback; keep in step with seoConfig
+// The locales and the author are the site's own values. The author of a post
+// that names none is the site's, where the application takes it too
+// (meta.author ?? site.author.name, with the site's SEO identity).
+const LOCALES = readSite(ROOT).locales;
+const SEO_FILE = 'src/local/seo/seo.json';
+const OWNER = JSON.parse(readFileSync(path.join(ROOT, SEO_FILE), 'utf8')).author?.name;
+if (typeof OWNER !== 'string' || OWNER.length === 0) {
+  throw new Error(`${SEO_FILE}: author.name is not a name`);
+}
 
 const log = (msg) => console.log(`[covers] ${msg}`);
 

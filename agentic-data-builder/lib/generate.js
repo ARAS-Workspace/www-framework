@@ -27,7 +27,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { transformMdx } from './transform.js';
-import { loadTemplate, BASE_URL, LOCALES } from './config.js';
+import { loadTemplate } from './config.js';
 import { log, rel } from './formatters.js';
 
 /**
@@ -49,7 +49,9 @@ import { log, rel } from './formatters.js';
  * Derive coordinates by matching the input's directory to a route via the www
  * router (lib/route-sources.js), resolved from the input's own `…/www` root.
  * Returns null when the input is not a mapped www page — the caller then omits
- * the coordinate line. The tool is intentionally coupled to www.
+ * the coordinate line. The tool is intentionally coupled to www: the address
+ * and the locales of the alternate link are the site's own values too, read
+ * with the reader its build tools use (lib/site.js, src/local/site.json).
  *
  * @param {string} input
  * @param {string} output
@@ -61,27 +63,34 @@ async function resolveCoordinates(input, output) {
   if (idx === -1) return null; // not under www/src/pages
   const wwwRoot = abs.slice(0, idx);
   const inputDir = path.dirname(abs);
+  /** A module of the site's own tools, by its path from the site's root. */
+  const fromSite = (/** @type {string} */ file) =>
+    import(pathToFileURL(path.join(wwwRoot, file)).href);
 
+  let route;
   try {
-    const { buildRouteMap } = await import(
-      pathToFileURL(path.join(wwwRoot, 'tools/scripts/lib/route-sources.js')).href
-    );
+    const { buildRouteMap } = await fromSite('tools/scripts/lib/route-sources.js');
     // emrearas.com route-sources signature: (routerPath, srcRoot) — resolves both
     // `@pages` and `@shared` aliases against src/.
     const map = buildRouteMap(
       path.join(wwwRoot, 'src/router/index.tsx'),
       path.join(wwwRoot, 'src'),
     );
-    const route = [...map].find(([, dir]) => path.resolve(dir) === inputDir)?.[0];
-    if (!route) return null;
-
-    const locale = path.basename(output, '.txt'); // en.txt → en
-    const altLocale = LOCALES.find((l) => l !== locale) ?? '';
-    const altUrl = `${BASE_URL}${route === '/' ? '' : route}/llms.txt?locale=${altLocale}`;
-    return { path: route, locale, altLocale, altUrl };
+    route = [...map].find(([, dir]) => path.resolve(dir) === inputDir)?.[0];
   } catch {
     return null; // route-sources unavailable → skip coordinates
   }
+  if (!route) return null;
+
+  // A page with a route is a page of the site. What the site's reader cannot
+  // give stops the run: it does not drop the coordinate line.
+  const { readSite } = await fromSite('tools/scripts/lib/site.js');
+  const site = readSite(wwwRoot);
+  const base = site.url.replace(/\/$/, '');
+  const locale = path.basename(output, '.txt'); // en.txt → en
+  const altLocale = site.locales.find((l) => l !== locale) ?? '';
+  const altUrl = `${base}${route === '/' ? '' : route}/llms.txt?locale=${altLocale}`;
+  return { path: route, locale, altLocale, altUrl };
 }
 
 /**

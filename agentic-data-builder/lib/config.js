@@ -32,25 +32,20 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 /** Absolute path to the tool root (…/tools/agentic-data-builder). */
 export const TOOL_ROOT = path.resolve(__dirname, '..');
 
-/** Canonical site base URL — used for the coordinate alternate-locale link. */
-export const BASE_URL = 'https://www.emrearas.com';
-
-/** Supported locales; the unsuffixed source file is Turkish (site default). */
-export const LOCALES = ['tr', 'en'];
-
 /**
  * Read the notice template for a locale (`template.<locale>.md`), so each
  * generated file opens in its own language — matching the hand-written
- * llms files. Falls back to the Turkish template (site default) for
- * unrecognized locales, and to an empty string when nothing exists, so
- * `--no-header` and a missing template behave the same.
+ * llms files. The templates beside this tool say which locales have one:
+ * any other locale gets the Turkish template, and an empty string comes
+ * back when nothing exists, so `--no-header` and a missing template behave
+ * the same.
  *
  * @param {string} [locale]
  * @returns {string}
  */
 export function loadTemplate(locale) {
   const candidates = [
-    LOCALES.includes(locale) ? path.join(TOOL_ROOT, `template.${locale}.md`) : null,
+    locale ? path.join(TOOL_ROOT, `template.${locale}.md`) : null,
     path.join(TOOL_ROOT, 'template.tr.md'),
   ].filter(Boolean);
   for (const p of candidates) {
