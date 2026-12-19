@@ -198,26 +198,31 @@ async function run() {
   await test('preferred_locale cookie switches the document', async () => {
     const r = await probe('/', { cookie: 'preferred_locale=en' });
     expect(langOf(r) === 'en', `the document is in ${langOf(r)}`);
+    expect(header(r, 'content-language') === 'en', `Content-Language ${header(r, 'content-language')}`);
   });
 
   await test('explicit query outranks the cookie', async () => {
     const r = await probe('/?locale=tr', { cookie: 'preferred_locale=en' });
     expect(langOf(r) === 'tr', `the query did not win: the document is in ${langOf(r)}`);
+    expect(header(r, 'content-language') === 'tr', `Content-Language ${header(r, 'content-language')}`);
   });
 
   await test('unknown query locale falls through to the cookie', async () => {
     const r = await probe('/?locale=de', { cookie: 'preferred_locale=en' });
     expect(langOf(r) === 'en', `did not fall to the cookie: the document is in ${langOf(r)}`);
+    expect(header(r, 'content-language') === 'en', `Content-Language ${header(r, 'content-language')}`);
   });
 
   await test('unknown query locale without a cookie falls to the default', async () => {
     const r = await probe('/?locale=de');
     expect(langOf(r) === 'tr', `did not fall to the default: the document is in ${langOf(r)}`);
+    expect(header(r, 'content-language') === 'tr', `Content-Language ${header(r, 'content-language')}`);
   });
 
   await test('malformed locale cookie falls to the default', async () => {
     const r = await probe('/', { cookie: 'preferred_locale=enx' });
     expect(langOf(r) === 'tr', `the malformed cookie was honored: the document is in ${langOf(r)}`);
+    expect(header(r, 'content-language') === 'tr', `Content-Language ${header(r, 'content-language')}`);
   });
 
   await test('preferred_theme=g100 switches the document', async () => {
@@ -234,6 +239,24 @@ async function run() {
     const r = await probe('/', { cookie: 'preferred_theme=g100; preferred_locale=en' });
     expect(themeOf(r) === 'g100', `the theme is lost: the document is in the ${themeOf(r)} theme`);
     expect(langOf(r) === 'en', `the locale is lost: the document is in ${langOf(r)}`);
+  });
+
+  await test('the theme has no lever in the query', async () => {
+    const r = await probe('/?theme=g100');
+    expect(themeOf(r) === 'white', `the document is in the ${themeOf(r)} theme`);
+  });
+
+  await test('a locale and a theme the site does not have leave a subpage as it is', async () => {
+    // The home page hides such a value: the asset store answers a file it does
+    // not hold with the home document. A subpage shows it.
+    const plain = await probe('/privacy');
+    for (const [asked, cookie] of [['/privacy?locale=de', ''], ['/privacy', 'preferred_locale=enx'], ['/privacy', 'preferred_theme=g100x']]) {
+      const r = await probe(asked, cookie ? { cookie } : {});
+      const what = `${asked} ${cookie}`.trim();
+      expect(r.status === 200, `${what}: status ${r.status}`);
+      expect(sha(r.body) === sha(plain.body), `${what}: not the document the page serves by default`);
+      expect(header(r, 'content-language') === 'tr', `${what}: Content-Language ${header(r, 'content-language')}`);
+    }
   });
 
   section('1. llms endpoints — negotiated markdown, explicit 404 on a miss');
@@ -366,6 +389,16 @@ async function run() {
     expect(header(r, 'cache-control') === 'public, max-age=31536000, immutable', header(r, 'cache-control'));
   });
 
+  await test('a file asked for again with its ETag is a 304, the cache policy still on it', async () => {
+    const first = await probe(HASHED_JS);
+    const etag = header(first, 'etag');
+    expect(etag !== '', 'the file carries no ETag');
+    const again = await probe(HASHED_JS, { 'if-none-match': etag });
+    expect(again.status === 304, `status ${again.status}`);
+    expect(again.body === '', 'the 304 carries a body');
+    expect(header(again, 'cache-control') === 'public, max-age=31536000, immutable', header(again, 'cache-control'));
+  });
+
   await test('a missing /assets/ js is a real 404 and never cached', async () => {
     const r = await probe('/assets/missing-AAAAAAAA.js');
     expect(r.status === 404, `status ${r.status}`);
@@ -431,8 +464,15 @@ async function run() {
     expect(header(r, 'content-type').startsWith('text/markdown'), header(r, 'content-type'));
   });
 
+  await test('the home page has its markdown too', async () => {
+    const r = await probe('/', { accept: 'text/markdown' });
+    expect(r.status === 200, `status ${r.status}`);
+    expect(header(r, 'content-type').startsWith('text/markdown'), header(r, 'content-type'));
+  });
+
   await test('the markdown representation negotiates locale too', async () => {
     const r = await probe('/privacy', { accept: 'text/markdown', cookie: 'preferred_locale=en' });
+    expect(header(r, 'content-type').startsWith('text/markdown'), header(r, 'content-type'));
     expect(header(r, 'content-language') === 'en', `Content-Language ${header(r, 'content-language')}`);
   });
 
@@ -480,6 +520,7 @@ async function run() {
     expect(r.status === 404, `status ${r.status}`);
     expect(header(r, 'content-type').startsWith('text/html'), header(r, 'content-type'));
     expect(header(r, 'cache-control') === 'no-store', `Cache-Control ${header(r, 'cache-control')}`);
+    expect(header(r, 'vary') === 'Accept, Cookie', `Vary ${header(r, 'vary')}`);
     expect(r.body.includes('id="root"'), 'document has no root element');
     expect(r.body.includes('error-page-section'), 'not the not-found document');
     expect(/<meta[^>]*name="robots"[^>]*content="noindex/.test(r.body.replace(/\s+/g, ' ')), 'the document does not ask to stay out of indexes');
