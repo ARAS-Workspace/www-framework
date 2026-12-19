@@ -1,7 +1,13 @@
 import React from 'react';
 import { Tabs, TabList, Tab, TabPanels, TabPanel } from '@carbon/react';
+import { useLang } from '@shared/i18n';
 import { useIsClient } from '@shared/lib/useIsClient';
+import en from './lang/en.json';
+import tr from './lang/tr.json';
 import './ContentTabs.scss';
+
+// The text of the tabs block: one file for each language, read through useLang.
+const lang = { en, tr };
 
 interface TabItem {
   label: string;
@@ -16,6 +22,7 @@ interface ContentTabsProps {
 
 const ContentTabs: React.FC<ContentTabsProps> = ({ tabs, contained = true, className = '' }) => {
   const isClient = useIsClient();
+  const t = useLang(lang);
 
   if (!tabs || tabs.length === 0) {
     return null;
@@ -41,7 +48,7 @@ const ContentTabs: React.FC<ContentTabsProps> = ({ tabs, contained = true, class
   return (
     <div className={`content-tabs ${className}`}>
       <Tabs>
-        <TabList aria-label="Content Tabs" contained={contained}>
+        <TabList aria-label={t.tabList} contained={contained}>
           {tabs.map((tab, index) => (
             <Tab key={`tab-${index}`}>{tab.label}</Tab>
           ))}
