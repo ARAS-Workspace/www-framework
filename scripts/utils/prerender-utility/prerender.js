@@ -19,6 +19,7 @@ import { dirname, join, relative, sep } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import yaml from 'js-yaml';
 import { buildRouteList, buildRoutePages } from '../../lib/route-sources.js';
+import { readSite } from '../../lib/site.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -51,17 +52,28 @@ const log = {
 };
 
 /**
- * Load the configuration, with the routes of the site: the router's own
- * list, taken from the library every script reads the router through.
+ * Load the configuration, from the three places it stands in: the values of
+ * the site (src/local/site.json, the file the application reads them from
+ * too), this tool's own settings (config.yaml beside this file), and the
+ * routes of the site: the router's own list, taken from the library every
+ * script reads the router through.
  * @returns {Config}
  */
 function loadConfig() {
-  const configContents = readFileSync(CONFIG_PATH, 'utf8');
-  /** @type {Config} */
-  const config = /** @type {Config} */ (yaml.load(configContents));
+  const site = readSite(PROJECT_ROOT);
+  /** @type {{ not_found_route: string, exclude_from_sitemap?: string[] }} */
+  const own = /** @type {any} */ (yaml.load(readFileSync(CONFIG_PATH, 'utf8')));
 
   return {
-    ...config,
+    production_url: site.url,
+    locales: site.locales,
+    default_locale: site.defaultLocale,
+    // The light theme is the one a first visit gets, and the one a document
+    // is named without.
+    themes: [site.themes.light, site.themes.dark],
+    default_theme: site.themes.light,
+    not_found_route: own.not_found_route,
+    exclude_from_sitemap: own.exclude_from_sitemap,
     routes: buildRouteList(ROUTER_PATH, SRC_ROOT),
   };
 }

@@ -1,12 +1,5 @@
-production_url: https://www.emrearas.com
-default_locale: tr
-default_theme: white
-locales:
-  - tr
-  - en
-themes:
-  - white
-  - g100
+# This tool's own settings. The values of the site (its address, its locales
+# and its themes) stand in src/local/site.json.
 
 # The address the application's not-found page is rendered from. It names no
 # page, so the router's catch-all route draws the not-found page there, inside

@@ -55,12 +55,11 @@
  * when they are thrown.
  */
 
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test as base } from '@playwright/test';
-import yaml from 'js-yaml';
 import { buildRouteList } from '../lib/route-sources.js';
+import { readSite } from '../lib/site.js';
 
 export { expect } from '@playwright/test';
 
@@ -69,7 +68,7 @@ export { expect } from '@playwright/test';
 // is walked without a change here.
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const config = yaml.load(readFileSync(path.join(ROOT, 'tools/scripts/utils/prerender-utility/config.yaml'), 'utf8'));
+const site = readSite(ROOT);
 
 export const ROUTES = buildRouteList(path.join(ROOT, 'src/router/index.tsx'), path.join(ROOT, 'src'));
 // An address no page stands behind, beneath every page. The site answers each
@@ -77,8 +76,8 @@ export const ROUTES = buildRouteList(path.join(ROOT, 'src/router/index.tsx'), pa
 // of its own: what the page draws from the address it is opened at (the mark
 // on a menu, a link) has to agree with that document wherever it is served.
 export const MISSING = ROUTES.map((route) => `${route.replace(/\/$/, '')}/no-page-stands-here`);
-export const LOCALES = config.locales;
-const DEFAULT_LOCALE = config.default_locale;
+export const LOCALES = site.locales;
+const DEFAULT_LOCALE = site.defaultLocale;
 // The cookie the worker reads a visitor's language from (_worker.js).
 const LOCALE_COOKIE = 'preferred_locale';
 

@@ -22,7 +22,8 @@
  * way `robots.txt` and `sitemap.xml` are generated into `dist/` by prerender.js.
  * Route ↔ page directory comes from the router (lib/route-sources.js) — which
  * expands blog posts from disk — and locales plus the production URL come from
- * the prerender config, the single sources the rest of the pipeline already uses.
+ * the site's own values (lib/site.js), the single sources the rest of the
+ * pipeline already uses.
  *
  * Usage: node tools/scripts/build-llms.js   (requires dist/ — run the build first)
  */
@@ -37,12 +38,11 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import yaml from 'js-yaml';
 import { buildRouteMap } from './lib/route-sources.js';
+import { readSite } from './lib/site.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const DIST = path.join(ROOT, 'dist');
-const CONFIG_PATH = path.join(ROOT, 'tools/scripts/utils/prerender-utility/config.yaml');
 const log = (msg) => console.log(`[llms] ${msg}`);
 
 if (!existsSync(DIST)) {
@@ -50,9 +50,9 @@ if (!existsSync(DIST)) {
   process.exit(1);
 }
 
-const config = yaml.load(readFileSync(CONFIG_PATH, 'utf8'));
-const BASE_URL = config.production_url.replace(/\/$/, '');
-const LOCALES = config.locales;
+const site = readSite(ROOT);
+const BASE_URL = site.url.replace(/\/$/, '');
+const LOCALES = site.locales;
 
 // Page boundary. Not `---`: pages use that as a horizontal rule, so it cannot
 // mark a section break unambiguously. A long rule is still a markdown HR,

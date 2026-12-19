@@ -1,4 +1,6 @@
-// Injected from config.yaml during build
+// Written in during the build (prerender.js): the locales and the themes from
+// src/local/site.json, the routes from the router, the not-found route from
+// config.yaml.
 // noinspection JSUnresolvedVariable,JSUnresolvedReference
 
 const LOCALES = __LOCALES__;
@@ -61,8 +63,8 @@ function assetCacheControl(pathname) {
 
 // ── Negotiation ──────────────────────────────────────────────────────────────
 // One symmetric helper per preference, each validating against the injected
-// config so config.yaml stays the single authority on what exists. Both are
-// pure: the same request always negotiates the same answer.
+// values so src/local/site.json stays the single authority on what exists.
+// Both are pure: the same request always negotiates the same answer.
 
 /**
  * Explicit `?locale=` wins, then the `preferred_locale` cookie, then the
