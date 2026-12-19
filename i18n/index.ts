@@ -8,5 +8,5 @@
 export { LocaleProvider, useLocale } from './useLocale';
 export { useLang } from './useLang';
 export { fill } from './fill';
-export type { Locale } from './locale';
+export { isLocale, type Locale } from './locale';
 export { FlagIcon } from './FlagIcon';

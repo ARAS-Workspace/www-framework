@@ -11,6 +11,17 @@ import React, {
 /** A Carbon theme, by its name. */
 export type AppTheme = 'white' | 'g10' | 'g90' | 'g100';
 
+// The same themes by name, for a text that has to be held to them. The type
+// holds this list to its own members: a name too few or too many does not
+// pass the type check.
+const THEMES: Record<AppTheme, true> = { white: true, g10: true, g90: true, g100: true };
+
+/**
+ * Whether a text names one of the themes above. The values of a site come as
+ * plain text (a JSON file), and this is what they are held to.
+ */
+export const isAppTheme = (name: string): name is AppTheme => Object.hasOwn(THEMES, name);
+
 /** The two themes a site's theme switch goes between. */
 export interface ThemePair {
   light: AppTheme;
