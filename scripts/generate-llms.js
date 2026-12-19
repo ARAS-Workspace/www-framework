@@ -12,8 +12,10 @@
  */
 
 /**
- * Generate `llms/{tr,en}.txt` for every MDX-backed page by running the
- * agentic-data-builder over each page's `index.mdx` / `index.en.mdx`.
+ * Generate `llms/<locale>.txt` for every MDX-backed page, in every locale of
+ * the site (src/local/site.json), by running the agentic-data-builder over
+ * the page's body in that locale: `index.mdx` in the default locale,
+ * `index.<locale>.mdx` in any other.
  *
  * Route → page directory comes from the router (lib/route-sources.js), which
  * also expands `/blog/:slug` into one entry per post — so posts are covered
@@ -34,16 +36,23 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { buildRouteMap } from './lib/route-sources.js';
+import { readSite } from './lib/site.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const TOOL = path.join(ROOT, 'tools/agentic-data-builder/bin/agentic-data-builder.js');
 const log = (msg) => console.log(`[gen-llms] ${msg}`);
 
-/** Source MDX → output file, per locale. */
-const LOCALES = [
-  { input: 'index.mdx', output: 'llms/tr.txt', locale: 'tr' },
-  { input: 'index.en.mdx', output: 'llms/en.txt', locale: 'en' },
-];
+const site = readSite(ROOT);
+
+/**
+ * Source MDX → output file, per locale of the site. The body in the default
+ * locale is the file with no locale in its name, as the prerender reads it.
+ */
+const LOCALES = site.locales.map((locale) => ({
+  input: locale === site.defaultLocale ? 'index.mdx' : `index.${locale}.mdx`,
+  output: `llms/${locale}.txt`,
+  locale,
+}));
 
 /**
  * Insert the post's title as an H1 into its generated llms file.
