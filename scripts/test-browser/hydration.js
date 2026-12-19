@@ -139,7 +139,9 @@ export const test = base.extend({
 
       // A run stays on the server it started. What a page asks of another
       // host is refused, and the browser's own line about that is not the
-      // page's error. Nor is its line about the status of a document the
+      // page's error: a line that comes from the refused address, or that
+      // names it (Firefox writes its line about a refused fetch as the
+      // page's own). Nor is its line about the status of a document the
       // walk opened knowing no page stands behind it.
       const refused = new Set();
       await context.route('**/*', (route) => {
@@ -153,8 +155,10 @@ export const test = base.extend({
         page.on('console', (message) => {
           if (message.type() !== 'error') return;
           const about = message.location().url;
-          if (refused.has(about) || (missing.has(about) && message.text().startsWith('Failed to load resource'))) return;
-          errors.push(`written: ${named(message.text())}`);
+          const text = message.text();
+          if (refused.has(about) || [...refused].some((address) => text.includes(address))) return;
+          if (missing.has(about) && text.startsWith('Failed to load resource')) return;
+          errors.push(`written: ${named(text)}`);
         });
       });
 
