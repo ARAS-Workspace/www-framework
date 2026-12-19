@@ -1,0 +1,10 @@
+{
+  "en": {
+    "nativeName": "English",
+    "flag": "/assets/flags/en.svg"
+  },
+  "tr": {
+    "nativeName": "Türkçe",
+    "flag": "/assets/flags/tr.svg"
+  }
+}
