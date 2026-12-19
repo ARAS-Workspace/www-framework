@@ -2,6 +2,10 @@
  * Carbon Design System Configuration
  */
 
+// The foundation a site's pages stand on: Carbon's settings, its tokens, the
+// reset, the fonts and the grid. No component styles are loaded here. A site
+// lists the ones it renders in a sheet of its own, which takes this file
+// first.
 @use '@carbon/styles/scss/config' with (
   $font-path: '~@ibm/plex',
   $css--font-face: true,
@@ -22,42 +26,3 @@
 @forward '@carbon/styles/scss/layer';
 @forward '@carbon/styles/scss/layout';
 @forward '@carbon/styles/scss/zone';
-
-// Component styles — pull ONLY the components this project actually renders,
-// instead of the full Carbon set (`@use '@carbon/react'`), so the CSS bundle
-// stays small. Base tokens / themes / reset / grid / fonts still come from the
-// `@carbon/styles` forwards above. Add a line here when a new Carbon component
-// is introduced.
-// @use '@carbon/react';  // (was: every Carbon React component's styles)
-// KEEP these in Carbon's own emission order — the authority is
-// `@carbon/styles/scss/components/_index.scss`, which is *nearly* but not
-// exactly alphabetical (`menu-button` precedes `menu`, `toggletip` precedes
-// `toggle`). Some components share classes — e.g. an href ClickableTile
-// carries `.cds--link` AND `.cds--tile` — so the cascade must resolve exactly
-// as the full bundle does (link emitted before tile → `.cds--tile { display:
-// block }` wins). Reordering silently breaks layout.
-@use '@carbon/react/scss/components/button'; // Button — error pages / blog pager
-@use '@carbon/react/scss/components/code-snippet'; // CodeSnippet — PGP key / MDX code blocks
-@use '@carbon/react/scss/components/copy-button'; // CodeSnippet copy button
-@use '@carbon/react/scss/components/link'; // Link — intro / contact / blog
-@use '@carbon/react/scss/components/loading'; // Loading — LoadingSpinner
-@use '@carbon/react/scss/components/modal'; // Modal — PGP key / Mermaid fullscreen
-@use '@carbon/react/scss/components/notification'; // InlineNotification — Mermaid errors / agent chat / PGP note
-@use '@carbon/react/scss/components/skeleton-styles'; // SkeletonPlaceholder — CodeHighlight
-@use '@carbon/react/scss/components/tabs'; // Tabs — ContentTabs in MDX
-@use '@carbon/react/scss/components/tag'; // Tag — project tags / skills / post tags
-@use '@carbon/react/scss/components/tile'; // ClickableTile — projects
-@use '@carbon/react/scss/components/tooltip'; // IconButton tooltips — Mermaid controls
-@use '@carbon/react/scss/components/ui-shell'; // Header / SideNav / Content
-
-// App root — sticky footer via flexbox
-.app {
-  display: flex;
-  flex-direction: column;
-  min-height: 100vh;
-}
-
-// Carbon Content — fill remaining space so footer stays at bottom
-.cds--content {
-  flex: 1;
-}

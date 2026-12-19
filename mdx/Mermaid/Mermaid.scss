@@ -1,10 +1,10 @@
 // Carbon component styles (button, modal, notification, loading) are loaded once
-// globally in carbon-config.scss. Re-@use-ing them here would recompile those
-// styles into the lazy blog chunk and re-inject them at a later cascade position
-// when a post loads, overriding the app's modal customizations (e.g. the PGP
-// modal shrank on the home page after visiting a post). The Carbon elements this
-// component renders are styled by the global config; only Sass utilities are
-// pulled in below.
+// globally, in the sheet where the site lists the component styles it renders.
+// Re-@use-ing them here would recompile those styles into the lazy blog chunk
+// and re-inject them at a later cascade position when a post loads, overriding
+// the app's modal customizations (e.g. the PGP modal shrank on the home page
+// after visiting a post). The Carbon elements this component renders are styled
+// by that sheet; only Sass utilities are pulled in below.
 @use '@carbon/react/scss/breakpoint' as bp;
 @use '@carbon/react/scss/theme' as theme;
 @use '@carbon/react/scss/spacing' as spacing;
