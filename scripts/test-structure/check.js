@@ -64,7 +64,7 @@
  * runs, or a code file of a kind it does not read (.js, .css and their
  * like), so that nothing is judged unseen. The files a glob takes are
  * judged one by one, as paths written out. The languages are not written
- * here: they are the file names of the language module's own lang folder.
+ * here: they are the keys of the language module's own file, languages.json.
  *
  * Usage:
  *   npm run test:structure
@@ -82,8 +82,8 @@ const ROOT = rootFlag !== -1 ? path.resolve(process.argv[rootFlag + 1]) : path.r
 const SHARED = 'src/shared/';
 const LOCAL = 'src/local/';
 const PAGES = 'src/pages/';
-/** The lang folder the languages are read from: the language module's own. */
-const LANGUAGES_FROM = 'src/shared/i18n/lang';
+/** The file the languages are read from, the language module's own: a key of it is a language. */
+const LANGUAGES_FROM = 'src/shared/i18n/languages.json';
 
 const RULES = {
   1: 'the shared modules take nothing of the site, and the site nothing of its pages',
@@ -345,8 +345,36 @@ const leaves = (node, trail = []) =>
     : [{ key: trail.join('.'), value: node }];
 const namesIn = (dir) =>
   FILES.filter((file) => path.posix.dirname(file) === dir).map((file) => path.posix.basename(file)).sort();
-const LANGUAGES = namesIn(LANGUAGES_FROM).filter((name) => name.endsWith('.json'));
-if (LANGUAGES.length === 0) found[6].add(`${LANGUAGES_FROM} holds no file to read the languages from`);
+/**
+ * The keys the texts of one language stand under, as one text. Every text is
+ * held to two things on the way: it is a text, and it is not an empty one.
+ */
+function keysOf(where, whole, node) {
+  const held = leaves(node);
+  const other = held.find((leaf) => typeof leaf.value !== 'string');
+  if (other !== undefined) found[6].add(`${where} holds a value that is not a text: ${other.key || whole}`);
+  // A key with no text behind it is a text that is missing.
+  const empty = held.find((leaf) => typeof leaf.value === 'string' && leaf.value.trim() === '');
+  if (empty !== undefined) found[6].add(`${where} holds an empty text: ${empty.key || whole}`);
+  return held.map((leaf) => leaf.key).sort().join(' ');
+}
+// The languages are the keys of the language module's file. What a language
+// says of itself there is held to what a lang file is held to: the same keys
+// under every language, and a text behind each.
+let named = null;
+try {
+  named = JSON.parse(read(LANGUAGES_FROM));
+} catch {
+  named = null;
+}
+const tabled = named !== null && typeof named === 'object' && !Array.isArray(named);
+if (!tabled) found[6].add(`${LANGUAGES_FROM} cannot be read as a table of languages`);
+const LANGUAGES = tabled ? Object.keys(named).map((name) => `${name}.json`).sort() : [];
+if (tabled && LANGUAGES.length === 0) found[6].add(`${LANGUAGES_FROM} names no language`);
+if (tabled) {
+  const said = Object.entries(named).map(([name, own]) => keysOf(`${LANGUAGES_FROM}: ${name}`, 'the entry itself', own));
+  if (new Set(said).size > 1) found[6].add(`${LANGUAGES_FROM}: its languages do not hold the same keys`);
+}
 for (const dir of [...DIRS].filter((entry) => path.posix.basename(entry) === 'lang').sort()) {
   const home = path.posix.dirname(dir);
   if (!isUnit(home) && !isPage(home)) found[6].add(`${dir} stands in no unit and in no page`);
@@ -359,17 +387,12 @@ for (const dir of [...DIRS].filter((entry) => path.posix.basename(entry) === 'la
   for (const name of names.filter((entry) => entry.endsWith('.json'))) {
     let held;
     try {
-      held = leaves(JSON.parse(read(`${dir}/${name}`)));
+      held = JSON.parse(read(`${dir}/${name}`));
     } catch {
       found[6].add(`${dir}/${name} is not JSON`);
       continue;
     }
-    keys[name] = held.map((leaf) => leaf.key).sort().join(' ');
-    const other = held.find((leaf) => typeof leaf.value !== 'string');
-    if (other !== undefined) found[6].add(`${dir}/${name} holds a value that is not a text: ${other.key || 'the file itself'}`);
-    // A key with no text behind it is a text that is missing.
-    const empty = held.find((leaf) => typeof leaf.value === 'string' && leaf.value.trim() === '');
-    if (empty !== undefined) found[6].add(`${dir}/${name} holds an empty text: ${empty.key}`);
+    keys[name] = keysOf(`${dir}/${name}`, 'the file itself', held);
   }
   if (new Set(Object.values(keys)).size > 1) found[6].add(`${dir}: its files do not hold the same keys`);
 }
