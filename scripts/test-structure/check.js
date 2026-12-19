@@ -58,8 +58,10 @@
  *
  * The check needs Node alone: no package and no build. It reads import
  * lines with patterns, not with a parser, and it fails when it meets a
- * project path it cannot follow or one that is put together while the page
- * runs, so that nothing is judged unseen. The languages are not written
+ * project path it cannot follow, one that is put together while the page
+ * runs, or a code file of a kind it does not read (.js, .css and their
+ * like), so that nothing is judged unseen. The files a glob takes are
+ * judged one by one, as paths written out. The languages are not written
  * here: they are the file names of the language module's own lang folder.
  *
  * Usage:
@@ -167,6 +169,13 @@ const TAKES_ON_DEMAND = /\bimport\(\s*['"]([^'"\n]+)['"]\s*\)/g;
 const GLOB_CALL = /\bimport\.meta\.glob\s*(?:<[^>]*>)?\(([^)]*)\)/g;
 // A path that is put together while the page runs cannot be followed.
 const NOT_WRITTEN_OUT = /\bimport\(\s*(?!['")])[^)]{0,40}|\bimport\.meta\.glob\s*(?:<[^>]*>)?\(\s*(?!['"[)])[^)]{0,40}/g;
+// Nor can one that is written out in part and joined with something else:
+// import('@local/' + name).
+const JOINED = /\bimport\(\s*['"][^'"\n]*['"]\s*[^)\s][^)]{0,40}/g;
+// The kinds of file the check reads, and the kinds of code it does not. A
+// file of one of those would stand under src/ unjudged, so it fails the check.
+const READ = ['.ts', '.tsx', '.mdx', '.scss'];
+const NOT_READ = ['.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.css', '.sass', '.less'];
 const TAKES_IN_STYLE = [/^[ \t]*@(?:use|forward|import)\s+['"]([^'"\n]+)['"]/gm];
 
 /** The source of an MDX file without its fenced code: a sample is not an import. */
@@ -190,12 +199,65 @@ function follow(importer, specifier) {
   return { target, file: tries.find((file) => FILE_SET.has(file)) ?? null };
 }
 
+/** The patterns a glob call is given: its quoted texts, up to the options that may follow them. */
+function patternsOf(args) {
+  const patterns = [];
+  let quote = null;
+  let from = 0;
+  for (let at = 0; at < args.length; at += 1) {
+    const char = args[at];
+    if (quote === null && char === '{') break;
+    if (quote === null && (char === "'" || char === '"')) {
+      quote = char;
+      from = at + 1;
+    } else if (char === quote) {
+      patterns.push(args.slice(from, at));
+      quote = null;
+    }
+  }
+  return patterns;
+}
+
+/** A glob pattern as a test of a path: * stays in a folder, ** crosses folders, ? is one character, {a,b} is either. */
+function globTest(pattern) {
+  let source = '';
+  let depth = 0;
+  for (let at = 0; at < pattern.length; at += 1) {
+    const char = pattern[at];
+    if (pattern.startsWith('**/', at)) {
+      source += '(?:.*/)?';
+      at += 2;
+    } else if (pattern.startsWith('**', at)) {
+      source += '.*';
+      at += 1;
+    } else if (char === '*') {
+      source += '[^/]*';
+    } else if (char === '?') {
+      source += '[^/]';
+    } else if (char === '{') {
+      source += '(?:';
+      depth += 1;
+    } else if (char === '}' && depth > 0) {
+      source += ')';
+      depth -= 1;
+    } else if (char === ',' && depth > 0) {
+      source += '|';
+    } else {
+      source += char.replace(/[.+^$()|[\]\\]/g, '\\$&');
+    }
+  }
+  return new RegExp(`^${source}$`);
+}
+
 /** Every project path a file takes: { importer, specifier, file } or { importer, specifier, glob }. */
 const TAKES = [];
+/** Every file a glob takes today: { importer, specifier, file }, judged as a path written out. */
+const REACHED = [];
 const LOST = [];
 for (const importer of FILES) {
   const ext = path.posix.extname(importer);
-  if (!['.ts', '.tsx', '.mdx', '.scss'].includes(ext)) continue;
+  if (NOT_READ.includes(ext)) LOST.push(`${importer} is a ${ext} file, a kind of code the check does not read`);
+  if (!READ.includes(ext)) continue;
   const text = ext === '.mdx' ? withoutFences(read(importer)) : read(importer);
   const patterns = ext === '.scss' ? TAKES_IN_STYLE : ext === '.mdx' ? TAKES_ON_A_LINE : [...TAKES_ON_A_LINE, TAKES_ON_DEMAND];
   for (const pattern of patterns) {
@@ -207,13 +269,18 @@ for (const importer of FILES) {
     }
   }
   if (ext !== '.ts' && ext !== '.tsx') continue;
-  for (const match of text.matchAll(NOT_WRITTEN_OUT)) {
-    LOST.push(`${importer} takes a path that is not written out: ${match[0].replace(/\s+/g, ' ').trim()}`);
+  for (const pattern of [NOT_WRITTEN_OUT, JOINED]) {
+    for (const match of text.matchAll(pattern)) {
+      LOST.push(`${importer} takes a path that is not written out: ${match[0].replace(/\s+/g, ' ').trim()}`);
+    }
   }
   for (const call of text.matchAll(GLOB_CALL)) {
-    for (const quoted of call[1].split('{')[0].matchAll(/['"]([^'"\n]+)['"]/g)) {
-      const followed = follow(importer, quoted[1]);
-      if (followed !== null) TAKES.push({ importer, specifier: quoted[1], glob: followed.target });
+    for (const pattern of patternsOf(call[1])) {
+      const followed = follow(importer, pattern);
+      if (followed === null) continue;
+      TAKES.push({ importer, specifier: pattern, glob: followed.target });
+      const taken = globTest(followed.target);
+      for (const file of FILES) if (taken.test(file)) REACHED.push({ importer, specifier: pattern, file });
     }
   }
 }
@@ -231,7 +298,7 @@ for (const take of TAKES) {
 }
 
 // 2. From outside a unit only its door is taken.
-for (const take of TAKES) {
+for (const take of [...TAKES, ...REACHED]) {
   if (!take.file) continue;
   const unit = unitOf(take.file);
   if (unit === null || take.importer.startsWith(`${unit}/`) || take.file === doorOf(unit)) continue;
@@ -261,7 +328,7 @@ for (const unit of UNITS) {
 // 5. A component taken from another folder stands in a unit.
 const heldToTheFifth = (file) =>
   file.startsWith(SHARED) || file.startsWith(LOCAL) || (file.startsWith(PAGES) && file.includes('/components/'));
-for (const take of TAKES) {
+for (const take of [...TAKES, ...REACHED]) {
   if (!take.file || !take.file.endsWith('.tsx') || !heldToTheFifth(take.file)) continue;
   if (path.posix.dirname(take.importer) === path.posix.dirname(take.file) || unitOf(take.file) !== null) continue;
   found[5].add(`${take.importer} takes ${take.file}, which stands in no unit`);
@@ -299,7 +366,7 @@ for (const dir of [...DIRS].filter((entry) => path.posix.basename(entry) === 'la
   }
   if (new Set(Object.values(keys)).size > 1) found[6].add(`${dir}: its files do not hold the same keys`);
 }
-for (const take of TAKES) {
+for (const take of [...TAKES, ...REACHED]) {
   if (!take.file || path.posix.basename(path.posix.dirname(take.file)) !== 'lang') continue;
   const home = path.posix.dirname(path.posix.dirname(take.file));
   if (path.posix.dirname(take.importer) !== home) found[6].add(`${take.importer} reads ${take.file} from outside ${home}`);
