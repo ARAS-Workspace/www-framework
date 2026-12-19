@@ -21,8 +21,11 @@
  *   assets/icons/apple-touch-icon-{180,152,120,76,60}.png  white bg (iOS home)
  *   assets/icons/android-chrome-{192,512}.png    white bg, safe-zone (maskable)
  *   favicon.ico                                  16+32+48, PNG-in-ICO
+ *   assets/images/logo.png                       the site's signature, light on transparent
  *
  * favicon.svg itself is the master and is served as-is; it is not regenerated.
+ * logo.png is drawn from the signature the home page draws. Without one of the
+ * two files the run stops at its start, and writes nothing.
  */
 
 import sharp from 'sharp';
@@ -48,9 +51,11 @@ const APPLE = [180, 152, 120, 76, 60];
 const ANDROID = [192, 512];
 const ICO = [16, 32, 48];
 
-if (!existsSync(MASTER)) {
-  console.error(`[icons] master not found: ${MASTER}`);
-  process.exit(1);
+for (const [what, file] of [['master', MASTER], ['signature', SIGNATURE]]) {
+  if (!existsSync(file)) {
+    console.error(`[icons] ${what} not found: ${file}`);
+    process.exit(1);
+  }
 }
 mkdirSync(ICONS, { recursive: true });
 
@@ -140,15 +145,11 @@ log(`favicon.ico (${ICO.join('+')})`);
 // matches exactly how <SignatureComponent> paints in dark mode. Recolour the
 // SVG's `currentColor` (which the app drives via the theme) to that literal.
 const SIG_INK = '#f4f4f4';
-if (existsSync(SIGNATURE)) {
-  const sig = readFileSync(SIGNATURE, 'utf8').replace(/fill="currentColor"/g, `fill="${SIG_INK}"`);
-  await sharp(Buffer.from(sig), { density: 200 })
-    .resize({ width: 1200 })
-    .png()
-    .toFile(path.join(PUBLIC, 'assets', 'images', 'logo.png'));
-  log(`logo.png — signature (dark-mode ${SIG_INK}, transparent)`);
-} else {
-  log(`skip logo.png — signature not found: ${path.relative(ROOT, SIGNATURE)}`);
-}
+const sig = readFileSync(SIGNATURE, 'utf8').replace(/fill="currentColor"/g, `fill="${SIG_INK}"`);
+await sharp(Buffer.from(sig), { density: 200 })
+  .resize({ width: 1200 })
+  .png()
+  .toFile(path.join(PUBLIC, 'assets', 'images', 'logo.png'));
+log(`logo.png — signature (dark-mode ${SIG_INK}, transparent)`);
 
 log(`done — ${n} PNG(s) + favicon.ico + logo.png from master + signature`);
