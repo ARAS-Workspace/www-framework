@@ -48,16 +48,39 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const OG_DIR = path.join(ROOT, 'tools/scripts/og');
 const POSTS_DIR = path.join(ROOT, 'src/pages/blog/posts');
 const OUT_DIR = path.join(ROOT, 'public/assets/blog');
-// The locales and the author are the site's own values. The author of a post
-// that names none is the site's, where the application takes it too
-// (meta.author ?? site.author.name, with the site's SEO identity).
+// The locales, the author and the regions are the site's own values.
 const site = readSite(ROOT);
 const LOCALES = site.locales;
-const SEO_FILE = 'src/local/seo/seo.json';
-const OWNER = JSON.parse(readFileSync(path.join(ROOT, SEO_FILE), 'utf8')).author?.name;
-if (typeof OWNER !== 'string' || OWNER.length === 0) {
-  throw new Error(`${SEO_FILE}: author.name is not a name`);
+
+/**
+ * The site's SEO identity in one locale, the file the application gives to
+ * its SEO module: seo.json in the default locale, seo.<locale>.json in any
+ * other.
+ */
+function identity(locale) {
+  const file = `src/local/seo/seo${locale === site.defaultLocale ? '' : `.${locale}`}.json`;
+  return { file, ...JSON.parse(readFileSync(path.join(ROOT, file), 'utf8')) };
 }
+
+// The author of a post that names none is the site's, where the application
+// takes it too (meta.author ?? site.author.name).
+const OWNER_IDENTITY = identity(site.defaultLocale);
+const OWNER = OWNER_IDENTITY.author?.name;
+if (typeof OWNER !== 'string' || OWNER.length === 0) {
+  throw new Error(`${OWNER_IDENTITY.file}: author.name is not a name`);
+}
+
+// The region a date is written in, for each locale. The identity names it the
+// way Open Graph does ('tr_TR'), and Intl takes the same with a hyphen.
+const INTL_LOCALE = Object.fromEntries(
+  LOCALES.map((locale) => {
+    const { file, locale: region } = identity(locale);
+    if (typeof region !== 'string' || !/^[a-z]{2,3}_[A-Z]{2}$/.test(region)) {
+      throw new Error(`${file}: locale is not a language and a region ('tr_TR')`);
+    }
+    return [locale, region.replace('_', '-')];
+  })
+);
 
 const log = (msg) => console.log(`[covers] ${msg}`);
 
@@ -69,8 +92,6 @@ function parseKvDate(kv) {
   // Istanbul is UTC+3 year-round; build the instant explicitly.
   return new Date(Date.UTC(y, m - 1, d, hh - 3, mm));
 }
-
-const INTL_LOCALE = { tr: 'tr-TR', en: 'en-US' };
 
 /** Long localized date, e.g. '20 Temmuz 2026' / 'July 20, 2026'. */
 function formatDate(kv, locale) {
