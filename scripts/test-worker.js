@@ -24,9 +24,8 @@
  * Sections mirror the worker's stages, so a failure names the stage that
  * broke. Every assertion states the *observed, intended* contract: a path
  * with no page and no file behind it answers 404 (the application's not-found
- * document for a person, plain text for a machine), a second spelling of a
- * page's address redirects to the page, and a direct sidecar request is served
- * but never cached as immutable.
+ * document for a person, plain text for a machine), and a second spelling of
+ * a page's address redirects to the page.
  *
  * A last section holds what a search engine is told: the address a document
  * names for itself, the site map and what the worker serves at that address
@@ -77,9 +76,6 @@ const HASHED_JS = indexHtml.match(/\/assets\/index-[\w-]{8}\.js/)?.[0];
 const HASHED_CSS = indexHtml.match(/\/assets\/index-[\w-]{8}\.css/)?.[0];
 const assetNames = readdirSync(path.join(DIST, 'assets'));
 const HASHED_WOFF2 = assetNames.find((n) => n.endsWith('.woff2'));
-// Optional on purpose: the sidecars are slated for removal, and the suite
-// must stay green the day they go.
-const SIDECAR = assetNames.find((n) => n.endsWith('.js.gz'));
 // The routes are not read from the build: they are the site's, taken from the
 // router through the library the prerender takes them from. A build that
 // lacks one of them fails the route tests.
@@ -457,16 +453,6 @@ async function run() {
     expect(r.status === 200, `status ${r.status}`);
     expect(header(r, 'cache-control') === 'no-cache', `Cache-Control ${header(r, 'cache-control')}`);
   });
-
-  if (SIDECAR) {
-    await test('a sidecar asked for directly is served but never immutable', async () => {
-      const r = await probe(`/assets/${SIDECAR}`);
-      expect(r.status === 200, `status ${r.status}`);
-      expect(header(r, 'cache-control') === 'no-cache', `Cache-Control ${header(r, 'cache-control')}`);
-    });
-  } else {
-    log('no .js.gz sidecar in dist/assets — sidecar test skipped (expected after their removal)');
-  }
 
   section('4. Markdown negotiation — the same URL, a second representation');
 
