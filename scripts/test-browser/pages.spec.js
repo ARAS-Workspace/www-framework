@@ -21,21 +21,26 @@
  * Each page is opened by two visitors unlike the machine that built it. A
  * document is written once, at build time, and a text the page draws from
  * the reader's own clock or language is not the text its document holds.
+ *
+ * The build writes every document twice, once in each theme of the site. One
+ * of the two visitors reads in the light theme and the other in the dark
+ * one, so every document the site serves is opened.
  */
 
-import { test, expect, takenOver, ROUTES, MISSING, LOCALES } from './hydration.js';
+import { test, expect, takenOver, ROUTES, MISSING, LOCALES, THEMES } from './hydration.js';
 
 // The two ends of the world's clocks: whatever the instant, the calendar day
 // in at least one of them is not the build's. And two languages that write
-// dates and numbers unlike the build machine's.
+// dates and numbers unlike the build machine's. Each of the two reads in one
+// of the site's two themes.
 const VISITORS = {
-  'a day ahead': { timezoneId: 'Pacific/Kiritimati', locale: 'ja-JP' },
-  'a day behind': { timezoneId: 'Etc/GMT+12', locale: 'ar-EG' },
+  'a day ahead': { timezoneId: 'Pacific/Kiritimati', locale: 'ja-JP', theme: THEMES.light },
+  'a day behind': { timezoneId: 'Etc/GMT+12', locale: 'ar-EG', theme: THEMES.dark },
 };
 
 for (const language of LOCALES) {
   for (const [visitor, browser] of Object.entries(VISITORS)) {
-    test.describe(`in ${language}, for a visitor ${visitor}`, () => {
+    test.describe(`in ${language}, for a visitor ${visitor}, in the ${browser.theme} theme`, () => {
       test.use({ language, ...browser });
 
       for (const route of ROUTES) {

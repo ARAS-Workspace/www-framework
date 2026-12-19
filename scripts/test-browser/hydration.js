@@ -78,8 +78,13 @@ export const ROUTES = buildRouteList(path.join(ROOT, 'src/router/index.tsx'), pa
 export const MISSING = ROUTES.map((route) => `${route.replace(/\/$/, '')}/no-page-stands-here`);
 export const LOCALES = site.locales;
 const DEFAULT_LOCALE = site.defaultLocale;
-// The cookie the worker reads a visitor's language from (_worker.js).
+// The two themes the build writes every document in. The light one is what a
+// visitor who has chosen none is served.
+export const THEMES = site.themes;
+const DEFAULT_THEME = site.themes.light;
+// The cookies the worker reads a visitor's language and theme from (_worker.js).
 const LOCALE_COOKIE = 'preferred_locale';
+const THEME_COOKIE = 'preferred_theme';
 
 // ── The matrix ───────────────────────────────────────────────────────────────
 
@@ -119,14 +124,18 @@ export const test = base.extend({
   /** The language the visitor reads in: chosen before, so the site holds it in a cookie. */
   language: [DEFAULT_LOCALE, { option: true }],
 
+  /** The theme the visitor reads in: chosen before, and held in a cookie the same way. */
+  theme: [DEFAULT_THEME, { option: true }],
+
   /** Every page of the test is listened to, and let out to no host but the server under test. */
   listening: [
-    async ({ context, baseURL, language }, use, testInfo) => {
+    async ({ context, baseURL, language, theme }, use, testInfo) => {
       const origin = new URL(baseURL).origin;
       const errors = [];
       const missing = new Set();
       heard.set(testInfo, { errors, missing });
       if (language !== DEFAULT_LOCALE) await context.addCookies([{ name: LOCALE_COOKIE, value: language, url: baseURL }]);
+      if (theme !== DEFAULT_THEME) await context.addCookies([{ name: THEME_COOKIE, value: theme, url: baseURL }]);
 
       // A run stays on the server it started. What a page asks of another
       // host is refused, and the browser's own line about that is not the
