@@ -28,6 +28,10 @@
  * page's address redirects to the page, and a direct sidecar request is served
  * but never cached as immutable.
  *
+ * A last section holds what a search engine is told: the address a document
+ * names for itself, the site map and what the worker serves at that address
+ * agree.
+ *
  * Usage:
  *   npm run prod           # the suite tests the build output — build first
  *   npm run test:worker    # spawns wrangler on a scratch port, tears it down
@@ -39,7 +43,9 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import yaml from 'js-yaml';
 import { buildRouteList } from './lib/route-sources.js';
+import { readSite } from './lib/site.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '../..');
@@ -78,6 +84,12 @@ const SIDECAR = assetNames.find((n) => n.endsWith('.js.gz'));
 // router through the library the prerender takes them from. A build that
 // lacks one of them fails the route tests.
 const ROUTES = buildRouteList(path.join(ROOT, 'src/router/index.tsx'), path.join(ROOT, 'src'));
+// What the site says of itself, from the files the build reads it from: its
+// address, its languages and the default one (src/local/site.json), and the
+// routes the prerender leaves out of the site map (its own config.yaml).
+const SITE = readSite(ROOT);
+const ORIGIN = SITE.url.replace(/\/$/, '');
+const UNLISTED = yaml.load(readFileSync(path.join(__dirname, 'utils/prerender-utility/config.yaml'), 'utf8')).exclude_from_sitemap ?? [];
 
 if (!HASHED_JS || !HASHED_CSS || !HASHED_WOFF2) {
   console.error('[test-worker] could not locate hashed js/css/woff2 fixtures in dist/');
@@ -593,6 +605,86 @@ async function run() {
       const r = await probe(asked);
       expect(sha(r.body) !== sha(home.body), `${asked}: the home document`);
     }
+  });
+
+  section('7. What a search engine is told — the document, the site map and the worker agree');
+
+  // The address of a page in a language, as the site writes it everywhere:
+  // the bare address is the default language's, and another language stands
+  // behind ?locale=, the lever the worker reads.
+  const addressOf = (route, locale) => `${ORIGIN}${route}${locale === SITE.defaultLocale ? '' : `?locale=${locale}`}`;
+  // The attributes a tag is written with.
+  const attributes = (text) => Object.fromEntries([...text.matchAll(/([\w:-]+)="([^"]*)"/g)].map((held) => [held[1], held[2]]));
+  // The tags of a kind in a document, each as its attributes.
+  const tags = (r, name) => [...r.body.matchAll(new RegExp(`<${name}\\b([^>]*)>`, 'g'))].map((tag) => attributes(tag[1]));
+
+  await test('each page names its own address in each language, and the worker serves that language there', async () => {
+    for (const route of ROUTES) {
+      for (const locale of SITE.locales) {
+        const own = addressOf(route, locale);
+        const at = `${route} in ${locale}`;
+        const r = await probe(own.slice(ORIGIN.length));
+        expect(r.status === 200 && langOf(r) === locale, `${at}: ${own} answers ${r.status}, a document in ${langOf(r)}`);
+        const links = tags(r, 'link');
+        const canonical = links.filter((link) => link.rel === 'canonical').map((link) => link.href);
+        expect(canonical.length === 1 && canonical[0] === own, `${at}: canonical ${canonical.join(', ') || 'none'}, not ${own}`);
+        const alternates = links.filter((link) => link.rel === 'alternate' && link.hreflang);
+        expect(alternates.length === SITE.locales.length + 1, `${at}: ${alternates.length} alternates for ${SITE.locales.length} languages and x-default`);
+        for (const other of SITE.locales) {
+          const named = alternates.find((link) => link.hreflang === other)?.href;
+          expect(named === addressOf(route, other), `${at}: the alternate of ${other} is ${named}`);
+        }
+        const fallback = alternates.find((link) => link.hreflang === 'x-default')?.href;
+        expect(fallback === addressOf(route, SITE.defaultLocale), `${at}: x-default is ${fallback}`);
+        const shared = tags(r, 'meta').find((meta) => meta.property === 'og:url')?.content;
+        expect(shared === own, `${at}: og:url is ${shared}`);
+      }
+    }
+  });
+
+  await test('the site map lists every page once, with the alternates the page names', async () => {
+    const r = await probe('/sitemap.xml');
+    const entries = [...r.body.matchAll(/<url>([\s\S]*?)<\/url>/g)].map((entry) => ({
+      address: entry[1].match(/<loc>([^<]*)<\/loc>/)?.[1],
+      alternates: Object.fromEntries(
+        [...entry[1].matchAll(/<xhtml:link\b([^>]*)>/g)].map((link) => [attributes(link[1]).hreflang, attributes(link[1]).href])
+      ),
+    }));
+    const listed = ROUTES.filter((route) => !UNLISTED.includes(route));
+    expect(entries.length === listed.length, `${entries.length} entries for ${listed.length} pages`);
+    for (const route of listed) {
+      const own = entries.filter((entry) => entry.address === addressOf(route, SITE.defaultLocale));
+      expect(own.length === 1, `${route}: ${own.length} entries`);
+      const { alternates } = own[0];
+      expect(Object.keys(alternates).length === SITE.locales.length + 1, `${route}: ${Object.keys(alternates).length} alternates`);
+      for (const locale of SITE.locales) {
+        expect(alternates[locale] === addressOf(route, locale), `${route}: the alternate of ${locale} is ${alternates[locale]}`);
+      }
+      expect(alternates['x-default'] === addressOf(route, SITE.defaultLocale), `${route}: x-default is ${alternates['x-default']}`);
+    }
+  });
+
+  await test('robots.txt names the site map at the address of the site', async () => {
+    const r = await probe('/robots.txt');
+    expect(r.body.split('\n').includes(`Sitemap: ${ORIGIN}/sitemap.xml`), `no line says Sitemap: ${ORIGIN}/sitemap.xml`);
+  });
+
+  await test('the structured data a page carries reads as JSON, and the site carries some', async () => {
+    let blocks = 0;
+    for (const route of ROUTES) {
+      const r = await probe(route);
+      for (const block of r.body.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)) {
+        let data = null;
+        try {
+          data = JSON.parse(block[1]);
+        } catch {
+          // said below
+        }
+        expect(data !== null && typeof data === 'object' && '@context' in data && '@type' in data, `${route}: a block that is not structured data`);
+        blocks += 1;
+      }
+    }
+    expect(blocks > 0, 'no page carries structured data');
   });
 }
 
