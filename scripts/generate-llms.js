@@ -13,7 +13,7 @@
 
 /**
  * Generate `llms/<locale>.txt` for every MDX-backed page, in every locale of
- * the site (src/local/site.json), by running the agentic-data-builder over
+ * the site (lib/site.js), by running the agentic-data-builder over
  * the page's body in that locale: `index.mdx` in the default locale,
  * `index.<locale>.mdx` in any other.
  *

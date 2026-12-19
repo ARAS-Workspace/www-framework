@@ -50,8 +50,8 @@ import { log, rel } from './formatters.js';
  * router (lib/route-sources.js), resolved from the input's own `…/www` root.
  * Returns null when the input is not a mapped www page — the caller then omits
  * the coordinate line. The tool is intentionally coupled to www: the address
- * and the locales of the alternate link are the site's own values too, read
- * with the reader its build tools use (lib/site.js, src/local/site.json).
+ * and the locales of the alternate link are the site's too, read with the
+ * reader its build tools use (lib/site.js).
  *
  * @param {string} input
  * @param {string} output

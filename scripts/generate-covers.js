@@ -48,7 +48,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const OG_DIR = path.join(ROOT, 'tools/scripts/og');
 const POSTS_DIR = path.join(ROOT, 'src/pages/blog/posts');
 const OUT_DIR = path.join(ROOT, 'public/assets/blog');
-// The locales, the author and the regions are the site's own values.
+// The locales come from the site's reader, the author and the regions from
+// the site's SEO identity.
 const site = readSite(ROOT);
 const LOCALES = site.locales;
 

@@ -14,11 +14,13 @@ import path from 'node:path';
 
 /** The file the site's values stand in, from the repository's root. */
 export const SITE_FILE = 'src/local/site.json';
+/** The file the languages of the shared modules stand in: a key of it is a language. */
+export const LANGUAGES_FILE = 'src/shared/i18n/languages.json';
 
 /**
  * @typedef {Object} Site
  * @property {string} url  The address the site is served at.
- * @property {string[]} locales  The locales the site is served in, in the site's own order.
+ * @property {string[]} locales  The locales the site is served in: the languages of the shared modules, the default one first.
  * @property {string} defaultLocale  The locale the bare address serves.
  * @property {{ light: string, dark: string }} themes  The two themes. The light one is what a first visit gets.
  * @property {string} timeZone  The time zone the dates of the content are written in, by its name in the IANA database.
@@ -40,27 +42,44 @@ function knownZone(name) {
 }
 
 /**
+ * The names of the languages the shared modules carry their text in: the keys
+ * of their own file, in the order the file names them.
+ *
+ * @param {string} root  Absolute path to the repository's root.
+ * @returns {string[]}
+ */
+function readLanguages(root) {
+  const languages = JSON.parse(readFileSync(path.join(root, LANGUAGES_FILE), 'utf8'));
+  const names = languages !== null && typeof languages === 'object' && !Array.isArray(languages) ? Object.keys(languages) : [];
+  if (names.length === 0) throw new Error(`${LANGUAGES_FILE}: names no language`);
+  return names;
+}
+
+/**
  * The values of the site, read from the one file the application reads them
- * from too (src/local/site.ts). The application holds each language and theme
- * to the names the shared modules know. Here the file is held to what the
- * build tools take from it: a value that is missing or of another kind stops
- * the tool with the name of the value, before anything is written with it.
+ * from too (src/local/site.ts), and the languages it is served in. Those are
+ * not the site's to name: they are the languages of the shared modules,
+ * listed with the site's default one first, the way the application lists
+ * them (src/shared/i18n/locale.ts). The application holds the default
+ * language and each theme to the names the shared modules know. Here the
+ * file is held to what the build tools take from it: a value that is missing
+ * or of another kind stops the tool with the name of the value, before
+ * anything is written with it. A list of locales in the site's file stops
+ * the tool too: nothing would read that list.
  *
  * @param {string} root  Absolute path to the repository's root.
  * @returns {Site}
  */
 export function readSite(root) {
   const site = JSON.parse(readFileSync(path.join(root, SITE_FILE), 'utf8'));
+  const languages = readLanguages(root);
   const text = (/** @type {unknown} */ value) => typeof value === 'string' && value.length > 0;
   const problems = [];
   if (!text(site.url) || !/^https?:\/\/[^/]/.test(site.url)) problems.push('url is not an address');
-  if (!Array.isArray(site.locales) || site.locales.length === 0 || !site.locales.every(text)) {
-    problems.push('locales is not a list of names');
-  } else if (!site.locales.includes(site.defaultLocale)) {
-    problems.push('defaultLocale is not one of locales');
-  }
+  if (site.locales !== undefined) problems.push(`locales is not read from this file: the site is served in the languages of ${LANGUAGES_FILE}`);
+  if (!languages.includes(site.defaultLocale)) problems.push(`defaultLocale is not one of the languages of ${LANGUAGES_FILE}`);
   if (!text(site.themes?.light) || !text(site.themes?.dark)) problems.push('themes does not name a light and a dark theme');
   if (!text(site.timeZone) || !knownZone(site.timeZone)) problems.push('timeZone is not a time zone the runtime knows');
   if (problems.length > 0) throw new Error(`${SITE_FILE}: ${problems.join(', ')}`);
-  return site;
+  return { ...site, locales: [site.defaultLocale, ...languages.filter((name) => name !== site.defaultLocale)] };
 }

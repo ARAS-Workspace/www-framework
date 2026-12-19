@@ -81,8 +81,9 @@ const HASHED_WOFF2 = assetNames.find((n) => n.endsWith('.woff2'));
 // lacks one of them fails the route tests.
 const ROUTES = buildRouteList(path.join(ROOT, 'src/router/index.tsx'), path.join(ROOT, 'src'));
 // What the site says of itself, from the files the build reads it from: its
-// address, its languages and the default one (src/local/site.json), and the
-// routes the prerender leaves out of the site map (its own config.yaml).
+// address and its default language (src/local/site.json), the languages it
+// is served in (the language module's languages.json), and the routes the
+// prerender leaves out of the site map (its own config.yaml).
 const SITE = readSite(ROOT);
 const ORIGIN = SITE.url.replace(/\/$/, '');
 const UNLISTED = yaml.load(readFileSync(path.join(__dirname, 'utils/prerender-utility/config.yaml'), 'utf8')).exclude_from_sitemap ?? [];

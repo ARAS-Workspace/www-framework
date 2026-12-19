@@ -22,7 +22,7 @@
  * way `robots.txt` and `sitemap.xml` are generated into `dist/` by prerender.js.
  * Route ↔ page directory comes from the router (lib/route-sources.js) — which
  * expands blog posts from disk — and locales plus the production URL come from
- * the site's own values (lib/site.js), the single sources the rest of the
+ * the site's reader (lib/site.js), the single sources the rest of the
  * pipeline already uses.
  *
  * Usage: node tools/scripts/build-llms.js   (requires dist/ — run the build first)

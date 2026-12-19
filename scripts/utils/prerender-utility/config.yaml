@@ -1,5 +1,6 @@
-# This tool's own settings. The values of the site (its address, its locales
-# and its themes) stand in src/local/site.json.
+# This tool's own settings. The values of the site (its address, its default
+# locale and its themes) stand in src/local/site.json, and its locales are the
+# languages of the shared modules (src/shared/i18n/languages.json).
 
 # The address the application's not-found page is rendered from. It names no
 # page, so the router's catch-all route draws the not-found page there, inside

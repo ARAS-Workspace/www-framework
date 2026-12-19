@@ -53,10 +53,10 @@ const log = {
 
 /**
  * Load the configuration, from the three places it stands in: the values of
- * the site (src/local/site.json, the file the application reads them from
- * too), this tool's own settings (config.yaml beside this file), and the
- * routes of the site: the router's own list, taken from the library every
- * script reads the router through.
+ * the site and its languages (lib/site.js reads both, from the files the
+ * application reads them from too), this tool's own settings (config.yaml
+ * beside this file), and the routes of the site: the router's own list,
+ * taken from the library every script reads the router through.
  * @returns {Config}
  */
 function loadConfig() {
