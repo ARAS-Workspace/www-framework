@@ -1,10 +1,10 @@
 import React, { createContext, useContext, useState, useCallback, useMemo, ReactNode } from 'react';
-import type { Locale } from './locale';
+import { isLocale, localesLedBy, type Locale } from './locale';
 
 interface LocaleContextValue {
   locale: Locale;
   changeLocale: (newLocale: Locale) => void;
-  /** The locales the site is served in, in the site's own order. */
+  /** The locales the site is served in: the languages of the module, the default one first. */
   locales: readonly Locale[];
   /** The locale the bare address serves. */
   defaultLocale: Locale;
@@ -12,9 +12,7 @@ interface LocaleContextValue {
 
 interface LocaleProviderProps {
   children: ReactNode;
-  /** The locales the site is served in. */
-  locales: readonly Locale[];
-  /** The locale the bare address serves. */
+  /** The locale the bare address serves. The site is served in every language of the module. */
   defaultLocale: Locale;
   /** The locale of the document, where one was rendered. */
   initial?: string;
@@ -22,33 +20,33 @@ interface LocaleProviderProps {
 
 const LocaleContext = createContext<LocaleContextValue | undefined>(undefined);
 
-export const LocaleProvider: React.FC<LocaleProviderProps> = ({ children, locales, defaultLocale, initial }) => {
+export const LocaleProvider: React.FC<LocaleProviderProps> = ({ children, defaultLocale, initial }) => {
+  const locales = useMemo(() => localesLedBy(defaultLocale), [defaultLocale]);
   const [locale, setLocale] = useState<Locale>(() => {
-    // Every candidate below is attacker-supplied. It is looked for in the
-    // site's own list and never used as a key first: `?locale=constructor`
-    // names a property of every object, and no locale.
-    const isKnownLocale = (value: string): boolean => (locales as readonly string[]).includes(value);
+    // Every candidate below is attacker-supplied. It is held to the names of
+    // the module's own languages and never used as a key first:
+    // `?locale=constructor` names a property of every object, and no locale.
 
     // The locale of the document: the server render names it, and the browser
     // reads it back from the document it adopts.
-    if (initial && isKnownLocale(initial)) return initial as Locale;
+    if (initial && isLocale(initial)) return initial;
 
     try {
       // 1. URL parameter (pre-rendering control)
       const urlLocale = new URLSearchParams(window.location.search).get('locale');
-      if (urlLocale && isKnownLocale(urlLocale)) return urlLocale as Locale;
+      if (urlLocale && isLocale(urlLocale)) return urlLocale;
 
       // 2. Cookie (user explicit choice - persistent)
       const cookieLocale = document.cookie.match(/preferred_locale=(\w+)/)?.[1];
-      if (cookieLocale && isKnownLocale(cookieLocale)) return cookieLocale as Locale;
+      if (cookieLocale && isLocale(cookieLocale)) return cookieLocale;
 
       // 3. HTML lang attribute (server/worker decision)
       const htmlLang = document.documentElement.getAttribute('lang');
-      if (htmlLang && isKnownLocale(htmlLang)) return htmlLang as Locale;
+      if (htmlLang && isLocale(htmlLang)) return htmlLang;
 
       // 4. Browser language fallback
       const browserLang = navigator.language.split('-')[0];
-      if (isKnownLocale(browserLang)) return browserLang as Locale;
+      if (isLocale(browserLang)) return browserLang;
 
       // 5. Default
       return defaultLocale;
