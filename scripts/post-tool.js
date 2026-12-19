@@ -78,6 +78,11 @@ function editMeta(dir, mutate) {
   return meta;
 }
 
+/** The words of a list as a sentence reads them: 'a', 'a and b', 'a, b and c'. */
+function listed(words) {
+  return words.length < 3 ? words.join(' and ') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
+}
+
 // ── Commands ───────────────────────────────────────────────────────
 
 function createPost(slug) {
@@ -85,9 +90,11 @@ function createPost(slug) {
   if (!existsSync(TEMPLATE_DIR)) die(`template not found: ${TEMPLATE_DIR}`);
   if (existsSync(dir)) die(`post already exists: ${dir}`);
 
-  // The stamp is taken first: it reads the site's values, and a post is not
-  // begun with values that do not read.
+  // The site's values are read first, and a post is not begun with values
+  // that do not read: the stamp is taken in the site's time zone, and the
+  // steps printed at the end name its languages.
   const stamp = nowStamp();
+  const { locales, defaultLocale } = readSite(ROOT);
 
   mkdirSync(POSTS_DIR, { recursive: true });
   cpSync(TEMPLATE_DIR, dir, { recursive: true });
@@ -96,11 +103,17 @@ function createPost(slug) {
     meta.kv = { createdAt: stamp, updatedAt: stamp };
   });
 
+  // What a post holds for each language of the site: a seo block in
+  // meta.json and a body file, index.mdx in the default language and
+  // index.<locale>.mdx in any other.
+  const blocks = locales.map((locale) => `seo.${locale}`).join(' / ');
+  const bodies = locales.map((locale) => (locale === defaultLocale ? 'index.mdx' : `index.${locale}.mdx`));
+
   log(`created '${slug}' → src/pages/blog/posts/${slug}/`);
   log('');
   log('Next:');
-  log('  1. fill in meta.json  → seo.tr / seo.en titles + descriptions, tags');
-  log('  2. write index.mdx and index.en.mdx');
+  log(`  1. fill in meta.json  → ${blocks} titles + descriptions, tags`);
+  log(`  2. write ${listed(bodies)}`);
   log(`  3. npm run dev        → https://localhost:5173/blog/${slug}`);
   log('  4. npm run generate-llms && commit   (cover is built by prod, not committed)');
 }
