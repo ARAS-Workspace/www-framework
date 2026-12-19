@@ -19,12 +19,14 @@
  * job. Code outside a unit takes what it needs through the door and names no
  * other file of the folder. A folder without a door that groups units is a
  * family. The shared modules (src/shared) take nothing of the site, and
- * from each other they take in one direction only. A text stands in a lang
- * folder beside the code that reads it, one file for each language.
+ * from each other they take in one direction only. The site's own files
+ * (src/local) take nothing of the pages. A text stands in a lang folder
+ * beside the code that reads it, one file for each language.
  *
  * Nine things are checked, each reported under its own name:
  *
- *   1. the shared modules take nothing of the site
+ *   1. the shared modules take nothing of the site, and the site nothing of
+ *      its pages
  *   2. from outside a unit only its door is taken
  *   3. no unit stands inside a unit
  *   4. a door only exports
@@ -84,7 +86,7 @@ const PAGES = 'src/pages/';
 const LANGUAGES_FROM = 'src/shared/i18n/lang';
 
 const RULES = {
-  1: 'the shared modules take nothing of the site',
+  1: 'the shared modules take nothing of the site, and the site nothing of its pages',
   2: 'from outside a unit only its door is taken',
   3: 'no unit stands inside a unit',
   4: 'a door only exports',
@@ -290,11 +292,13 @@ for (const importer of FILES) {
 /** What breaks each rule, as the line it is reported and listed under. */
 const found = Object.fromEntries(Object.keys(RULES).map((rule) => [rule, new Set()]));
 
-// 1. The shared modules take nothing of the site.
+// 1. The shared modules take nothing of the site, and the site's own files
+// (src/local) nothing of its pages.
 for (const take of TAKES) {
-  if (take.importer.startsWith(SHARED) && !(take.file ?? take.glob).startsWith(SHARED)) {
-    found[1].add(`${take.importer} takes ${take.specifier}`);
-  }
+  const target = take.file ?? take.glob;
+  const upward =
+    (take.importer.startsWith(SHARED) && !target.startsWith(SHARED)) || (take.importer.startsWith(LOCAL) && target.startsWith(PAGES));
+  if (upward) found[1].add(`${take.importer} takes ${take.specifier}`);
 }
 
 // 2. From outside a unit only its door is taken.
