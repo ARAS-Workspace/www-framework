@@ -21,7 +21,23 @@ export const SITE_FILE = 'src/local/site.json';
  * @property {string[]} locales  The locales the site is served in, in the site's own order.
  * @property {string} defaultLocale  The locale the bare address serves.
  * @property {{ light: string, dark: string }} themes  The two themes. The light one is what a first visit gets.
+ * @property {string} timeZone  The time zone the dates of the content are written in, by its name in the IANA database.
  */
+
+/**
+ * Whether the runtime takes a name as a time zone.
+ *
+ * @param {string} name
+ * @returns {boolean}
+ */
+function knownZone(name) {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: name });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The values of the site, read from the one file the application reads them
@@ -44,6 +60,7 @@ export function readSite(root) {
     problems.push('defaultLocale is not one of locales');
   }
   if (!text(site.themes?.light) || !text(site.themes?.dark)) problems.push('themes does not name a light and a dark theme');
+  if (!text(site.timeZone) || !knownZone(site.timeZone)) problems.push('timeZone is not a time zone the runtime knows');
   if (problems.length > 0) throw new Error(`${SITE_FILE}: ${problems.join(', ')}`);
   return site;
 }

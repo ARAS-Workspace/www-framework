@@ -84,24 +84,27 @@ const INTL_LOCALE = Object.fromEntries(
 
 const log = (msg) => console.log(`[covers] ${msg}`);
 
-/** 'DD/MM/YYYY HH:mm' (Istanbul) → Date. */
-function parseKvDate(kv) {
-  const [datePart, timePart] = kv.split(' ');
+/**
+ * 'DD/MM/YYYY HH:mm' → the day it names, as a Date at the midnight of that
+ * day in UTC. The stamp is wall-clock time in the site's zone, and a cover
+ * shows the day as it is written: that takes no zone.
+ */
+function parseKvDay(kv) {
+  const [datePart] = kv.split(' ');
   const [d, m, y] = datePart.split('/').map(Number);
-  const [hh = 0, mm = 0] = (timePart ?? '').split(':').map(Number);
-  // Istanbul is UTC+3 year-round; build the instant explicitly.
-  return new Date(Date.UTC(y, m - 1, d, hh - 3, mm));
+  return new Date(Date.UTC(y, m - 1, d));
 }
 
 /** Long localized date, e.g. '20 Temmuz 2026' / 'July 20, 2026'. */
 function formatDate(kv, locale) {
-  const date = parseKvDate(kv);
+  const date = parseKvDay(kv);
   if (Number.isNaN(date.getTime())) return kv;
   return new Intl.DateTimeFormat(INTL_LOCALE[locale], {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
-    timeZone: 'Europe/Istanbul',
+    // The day of the Date above, whatever the zone of the machine that draws.
+    timeZone: 'UTC',
   }).format(date);
 }
 

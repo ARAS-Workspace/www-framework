@@ -30,6 +30,8 @@ import { existsSync, mkdirSync, cpSync, readFileSync, writeFileSync } from 'node
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { readSite } from './lib/site.js';
+
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const TEMPLATE_DIR = path.join(ROOT, 'src/pages/blog/_template');
 const POSTS_DIR = path.join(ROOT, 'src/pages/blog/posts');
@@ -42,10 +44,13 @@ const die = (msg) => {
 };
 const log = (msg) => console.log(`[post-tool] ${msg}`);
 
-/** Current Istanbul wall-clock time as 'DD/MM/YYYY HH:mm'. */
+/**
+ * The current wall-clock time in the site's time zone, as 'DD/MM/YYYY HH:mm'.
+ * The site names its zone in its values (src/local/site.json).
+ */
 function nowStamp() {
   const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Europe/Istanbul',
+    timeZone: readSite(ROOT).timeZone,
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
@@ -80,10 +85,13 @@ function createPost(slug) {
   if (!existsSync(TEMPLATE_DIR)) die(`template not found: ${TEMPLATE_DIR}`);
   if (existsSync(dir)) die(`post already exists: ${dir}`);
 
+  // The stamp is taken first: it reads the site's values, and a post is not
+  // begun with values that do not read.
+  const stamp = nowStamp();
+
   mkdirSync(POSTS_DIR, { recursive: true });
   cpSync(TEMPLATE_DIR, dir, { recursive: true });
 
-  const stamp = nowStamp();
   editMeta(dir, (meta) => {
     meta.kv = { createdAt: stamp, updatedAt: stamp };
   });
