@@ -24,34 +24,38 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 // Rule (mechanical): <AIChatAssistant /> → a one-line description of the
-// widget. It is the whole body of /ai — the MDX is an H1 and the component —
-// so without this rule the page's llms.txt would carry nothing but the generic
-// "interactive component" fallback.
+// widget, with the address of the page it stands on. It is often the whole
+// body of that page, an H1 and the component, so without this rule the page's
+// llms.txt would carry nothing but the generic "interactive component"
+// fallback.
 //
 // The component shows no content of the page — its text comes from its own
 // lang files at runtime, and its two props are the greeting a conversation
 // opens with and the name its history is stored under — so the rule is a
-// constant per language. The
-// language comes from the source file the way the generator names its outputs:
-// `index.en.mdx` is the English page, anything else is Turkish. Every other
-// rule derives its text from the MDX and so is already in the page's own
-// language; a fixed English sentence would be the only foreign line in
-// `llms/tr.txt`, and on this page the only line at all.
+// sentence per language. The language is the one the text is generated in, as
+// the generator names its outputs (`llms/tr.txt`). Every other rule derives its
+// text from the MDX and so is already in the page's own language; a fixed
+// English sentence would be the only foreign line in `llms/tr.txt`, and on
+// such a page the only line at all. A language without a sentence here gets
+// the English one.
 
 /** @typedef {import('../types.js').MdxProps} MdxProps */
 
+/** @type {Record<string, (route: string | null) => string>} */
 const TEXT = {
-  en: "> [AIChatAssistant] Interactive chat with the site agent — a Claude-backed assistant grounded in this site's content. Available on the live page at /ai.",
-  tr: '> [AIChatAssistant] Site ajanıyla etkileşimli sohbet — sitenin içeriğiyle beslenen Claude tabanlı bir asistan. Canlı sayfada /ai adresinde kullanılabilir.',
+  en: (route) =>
+    `> [AIChatAssistant] Interactive chat with the site agent — a Claude-backed assistant grounded in this site's content. Available on the live page${route ? ` at ${route}` : ''}.`,
+  tr: (route) =>
+    `> [AIChatAssistant] Site ajanıyla etkileşimli sohbet — sitenin içeriğiyle beslenen Claude tabanlı bir asistan. Canlı sayfada${route ? ` ${route} adresinde` : ''} kullanılabilir.`,
 };
 
 /**
  * @param {MdxProps} _props
  * @param {unknown} _node
- * @param {{ sourcePath: string|null }} [context]
+ * @param {{ locale: string|null, route: string|null }} [context]
  * @returns {string}
  */
 export function rule(_props, _node, context) {
-  const isEnglish = (context?.sourcePath ?? '').endsWith('.en.mdx');
-  return isEnglish ? TEXT.en : TEXT.tr;
+  const sentence = TEXT[context?.locale ?? 'en'] ?? TEXT.en;
+  return sentence(context?.route ?? null);
 }

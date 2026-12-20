@@ -1,4 +1,4 @@
-> **emrearas.com — machine-readable page content.**
+> **{{site}} — machine-readable page content.**
 >
 > **EN:** Auto-generated from this page's MDX source. Interactive components
 > (diagrams, figures, the chat widget) are replaced by their source

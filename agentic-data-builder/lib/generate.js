@@ -43,15 +43,17 @@ import { log, rel } from './formatters.js';
  * @property {string} locale     This file's locale (from the output filename).
  * @property {string} altLocale  The other locale.
  * @property {string} altUrl     Full URL to the other-locale llms.txt.
+ * @property {string} site       The name the site is called by: its host without www.
+ * @property {string} defaultLocale  The site's default locale.
  */
 
 /**
  * Derive coordinates by matching the input's directory to a route via the www
  * router (lib/route-sources.js), resolved from the input's own `…/www` root.
  * Returns null when the input is not a mapped www page — the caller then omits
- * the coordinate line. The tool is intentionally coupled to www: the address
- * and the locales of the alternate link are the site's too, read with the
- * reader its build tools use (lib/site.js).
+ * the coordinate line. The tool is intentionally coupled to www: the name of
+ * the site in the notice, the address and the locales of the alternate link
+ * are the site's too, read with the reader its build tools use (lib/site.js).
  *
  * @param {string} input
  * @param {string} output
@@ -70,8 +72,7 @@ async function resolveCoordinates(input, output) {
   let route;
   try {
     const { buildRouteMap } = await fromSite('tools/scripts/lib/route-sources.js');
-    // emrearas.com route-sources signature: (routerPath, srcRoot) — resolves both
-    // `@pages` and `@shared` aliases against src/.
+    // Both the `@pages` and the `@shared` alias are resolved against src/.
     const map = buildRouteMap(
       path.join(wwwRoot, 'src/router/index.tsx'),
       path.join(wwwRoot, 'src'),
@@ -84,18 +85,18 @@ async function resolveCoordinates(input, output) {
 
   // A page with a route is a page of the site. What the site's reader cannot
   // give stops the run: it does not drop the coordinate line.
-  const { readSite } = await fromSite('tools/scripts/lib/site.js');
+  const { readSite, siteHost } = await fromSite('tools/scripts/lib/site.js');
   const site = readSite(wwwRoot);
   const base = site.url.replace(/\/$/, '');
   const locale = path.basename(output, '.txt'); // en.txt → en
   const altLocale = site.locales.find((l) => l !== locale) ?? '';
   const altUrl = `${base}${route === '/' ? '' : route}/llms.txt?locale=${altLocale}`;
-  return { path: route, locale, altLocale, altUrl };
+  return { path: route, locale, altLocale, altUrl, site: siteHost(site).name, defaultLocale: site.defaultLocale };
 }
 
 /**
  * Fill the template. When `coords` is null the coordinate line is removed
- * entirely, leaving header + content.
+ * entirely and the notice names no site, leaving header + content.
  *
  * @param {string} template
  * @param {Coordinates | null} coords
@@ -106,12 +107,13 @@ function fillTemplate(template, coords, body) {
   let out = template;
   if (coords) {
     out = out
+      .replaceAll('{{site}}', coords.site)
       .replaceAll('{{path}}', coords.path)
       .replaceAll('{{locale}}', coords.locale)
       .replaceAll('{{alt_locale}}', coords.altLocale)
       .replaceAll('{{alt_url}}', coords.altUrl);
   } else {
-    out = out.replace(/^\*\*path:\*\*.*(?:\r?\n){1,2}/m, '');
+    out = out.replaceAll('{{site}} — ', '').replace(/^\*\*path:\*\*.*(?:\r?\n){1,2}/m, '');
   }
   return out.replace('{{content}}', body);
 }
@@ -133,15 +135,20 @@ export async function generate(input, output, opts) {
   const source = readFileSync(input, 'utf8');
   /** @type {string[]} */
   const unknown = [];
-  const body = transformMdx(source, { onUnknown: (t) => unknown.push(t), sourcePath: input });
+  const coords = await resolveCoordinates(input, output);
+  // The language of the text is the OUTPUT's (en.txt): the notice template
+  // (template.en.md) and the sentences a rule writes of its own follow it.
+  const outLocale = path.basename(output, '.txt');
+  const body = transformMdx(source, {
+    onUnknown: (t) => unknown.push(t),
+    sourcePath: input,
+    locale: outLocale,
+    route: coords?.path,
+  });
 
   let out = body;
   if (opts.header) {
-    const coords = await resolveCoordinates(input, output);
-    // Notice template follows the OUTPUT locale (en.txt → template.en.md),
-    // so every generated file opens in its own language.
-    const outLocale = path.basename(output, '.txt');
-    out = fillTemplate(loadTemplate(outLocale), coords, body).trimEnd() + '\n';
+    out = fillTemplate(loadTemplate(outLocale, coords?.defaultLocale), coords, body).trimEnd() + '\n';
   }
 
   mkdirSync(path.dirname(path.resolve(output)), { recursive: true });

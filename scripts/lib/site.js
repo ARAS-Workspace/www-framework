@@ -85,6 +85,21 @@ export function readSite(root) {
 }
 
 /**
+ * The site's SEO identity in one locale, the file the application gives to
+ * its SEO module: seo.json in the default locale, seo.<locale>.json in any
+ * other. The path of the file comes with it, for the words of an error.
+ *
+ * @param {string} root  Absolute path to the repository's root.
+ * @param {Site} site
+ * @param {string} locale
+ * @returns {Record<string, any> & { file: string }}
+ */
+export function readIdentity(root, site, locale) {
+  const file = `src/local/seo/seo${locale === site.defaultLocale ? '' : `.${locale}`}.json`;
+  return { file, ...JSON.parse(readFileSync(path.join(root, file), 'utf8')) };
+}
+
+/**
  * The host of the site as its address names it, and the same host without
  * www, which is the name the site is called by in a text.
  *

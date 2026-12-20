@@ -21,9 +21,9 @@
  * also expands `/blog/:slug` into one entry per post — so posts are covered
  * without this script knowing anything about the blog.
  *
- * Pages with no MDX source are skipped, which is how the hand-written CV text
- * at `src/pages/home/llms/` survives: the home page is data-driven JSON, has
- * no `index.mdx`, and is therefore never overwritten (nor flagged by the CI
+ * Pages with no MDX source are skipped, which is how a text written by hand in
+ * a page's `llms/` folder survives: a home page drawn from data has no
+ * `index.mdx`, and is therefore never overwritten (nor flagged by the CI
  * drift check, since nothing regenerates it).
  *
  * The output is committed. `tools/scripts/build-llms.js` then copies it into dist/.

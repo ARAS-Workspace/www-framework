@@ -21,9 +21,9 @@
  * deterministic concatenation of the committed per-page `llms/` files, the same
  * way `robots.txt` and `sitemap.xml` are generated into `dist/` by prerender.js.
  * Route ↔ page directory comes from the router (lib/route-sources.js) — which
- * expands blog posts from disk — and locales plus the production URL come from
- * the site's reader (lib/site.js), the single sources the rest of the
- * pipeline already uses.
+ * expands blog posts from disk — and the locales, the production URL and the
+ * name of the site come from the site's reader (lib/site.js), the single
+ * sources the rest of the pipeline already uses.
  *
  * Usage: node tools/scripts/build-llms.js   (requires dist/ — run the build first)
  */
@@ -39,7 +39,7 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildRouteMap } from './lib/route-sources.js';
-import { readSite } from './lib/site.js';
+import { readIdentity, readSite, siteHost } from './lib/site.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const DIST = path.join(ROOT, 'dist');
@@ -53,6 +53,7 @@ if (!existsSync(DIST)) {
 const site = readSite(ROOT);
 const BASE_URL = site.url.replace(/\/$/, '');
 const LOCALES = site.locales;
+const { name: HOST } = siteHost(site);
 
 // Page boundary. Not `---`: pages use that as a horizontal rule, so it cannot
 // mark a section break unambiguously. A long rule is still a markdown HR,
@@ -83,15 +84,17 @@ function stripNotice(text) {
  * @returns {string}
  */
 function fullHeader(locale, pageCount) {
+  const { file, name } = readIdentity(ROOT, site, locale);
+  if (typeof name !== 'string' || name.length === 0) throw new Error(`${file}: name is not a name`);
   const others = LOCALES.filter((l) => l !== locale)
     .map((l) => `**${l}:** ${BASE_URL}/llms-full.txt?locale=${l}`)
     .join(' · ');
   return [
-    '# Rıza Emre ARAS',
+    `# ${name}`,
     '',
     '> **Full site content — every page that ships an llms.txt, in a single file.**',
     '>',
-    `> **EN:** All ${pageCount} pages of emrearas.com (the CV, the AI page and every blog post),`,
+    `> **EN:** All ${pageCount} pages of ${HOST},`,
     "> concatenated from each page's `llms.txt`. Pages are separated by a rule of",
     '> exactly 80 dashes, and each page opens with the `path:` coordinate it came',
     `> from — so this file holds ${pageCount} such separators and ${pageCount} \`path:\` lines. A plain`,
@@ -100,8 +103,8 @@ function fullHeader(locale, pageCount) {
     '> source data or a short directive — read those as data pointers, not missing',
     '> content.',
     '>',
-    `> **TR:** emrearas.com'un ${pageCount} sayfasının tamamı (özgeçmiş, AI sayfası ve tüm blog`,
-    "> yazıları), her sayfanın `llms.txt` dosyasından birleştirildi. Sayfalar tam",
+    `> **TR:** ${HOST} sitesinin ${pageCount} sayfasının tamamı,`,
+    '> her sayfanın `llms.txt` dosyasından birleştirildi. Sayfalar tam',
     '> olarak 80 çizgilik bir ayraçla ayrılır ve her sayfa geldiği `path:`',
     `> koordinatıyla başlar — yani bu dosyada ${pageCount} ayraç ve ${pageCount} adet \`path:\` satırı`,
     "> vardır. Sayfa içindeki düz `---` o sayfanın kendi yatay çizgisidir, sayfa",

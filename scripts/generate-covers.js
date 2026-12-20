@@ -42,7 +42,7 @@ import { fileURLToPath } from 'node:url';
 
 import { config } from './og/og.config.js';
 import { createRenderer } from './og/lib/render.js';
-import { readSite } from './lib/site.js';
+import { readIdentity, readSite } from './lib/site.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const OG_DIR = path.join(ROOT, 'tools/scripts/og');
@@ -53,19 +53,9 @@ const OUT_DIR = path.join(ROOT, 'public/assets/blog');
 const site = readSite(ROOT);
 const LOCALES = site.locales;
 
-/**
- * The site's SEO identity in one locale, the file the application gives to
- * its SEO module: seo.json in the default locale, seo.<locale>.json in any
- * other.
- */
-function identity(locale) {
-  const file = `src/local/seo/seo${locale === site.defaultLocale ? '' : `.${locale}`}.json`;
-  return { file, ...JSON.parse(readFileSync(path.join(ROOT, file), 'utf8')) };
-}
-
 // The author of a post that names none is the site's, where the application
 // takes it too (meta.author ?? site.author.name).
-const OWNER_IDENTITY = identity(site.defaultLocale);
+const OWNER_IDENTITY = readIdentity(ROOT, site, site.defaultLocale);
 const OWNER = OWNER_IDENTITY.author?.name;
 if (typeof OWNER !== 'string' || OWNER.length === 0) {
   throw new Error(`${OWNER_IDENTITY.file}: author.name is not a name`);
@@ -75,7 +65,7 @@ if (typeof OWNER !== 'string' || OWNER.length === 0) {
 // way Open Graph does ('tr_TR'), and Intl takes the same with a hyphen.
 const INTL_LOCALE = Object.fromEntries(
   LOCALES.map((locale) => {
-    const { file, locale: region } = identity(locale);
+    const { file, locale: region } = readIdentity(ROOT, site, locale);
     if (typeof region !== 'string' || !/^[a-z]{2,3}_[A-Z]{2}$/.test(region)) {
       throw new Error(`${file}: locale is not a language and a region ('tr_TR')`);
     }

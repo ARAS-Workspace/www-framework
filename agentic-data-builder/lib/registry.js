@@ -45,8 +45,8 @@ const REGISTRY = {
   AIChatAssistant,
   ContentTabs,
   InlineNotification,
-  // emrearas.com wraps Carbon's InlineNotification; the props contract (kind/title/
-  // subtitle) passes straight through, so the same rule serves both tags.
+  // A wrapper of Carbon's InlineNotification passes the props contract (kind/title/
+  // subtitle) straight through, so the same rule serves both tags.
   InlineNotificationWrapper: InlineNotification,
   // Navigation: react-router links and raw anchors share one markdown-link rule.
   Link,

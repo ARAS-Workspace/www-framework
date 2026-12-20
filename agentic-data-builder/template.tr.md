@@ -1,4 +1,4 @@
-> **emrearas.com — makine-okunur sayfa içeriği.**
+> **{{site}} — makine-okunur sayfa içeriği.**
 >
 > **TR:** Bu sayfanın MDX kaynağından otomatik üretildi. İnteraktif bileşenler
 > (diyagram, görsel, sohbet aracı) kaynak verisiyle veya kısa bir

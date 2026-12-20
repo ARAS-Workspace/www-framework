@@ -63,6 +63,8 @@ const MAX_DEPTH = 6;
  * @typedef {object} RuleContext
  * @property {string|null} sourceDir             Source MDX directory (for relative imports).
  * @property {string|null} sourcePath            Absolute path of the source MDX file.
+ * @property {string|null} locale                The locale the text is written in.
+ * @property {string|null} route                 The route of the page, or null for a source that is no page.
  * @property {Map<string,string>} imports        Imported identifier → import path.
  * @property {Map<string,unknown>} exports        `export const` name → literal value.
  * @property {(id: string) => string|null} resolve  Imported identifier → transformed Markdown, or null.
@@ -157,7 +159,7 @@ function renderComponent(node, context, onUnknown) {
  * each JSX component for its rule's Markdown. Rules get a context that can
  * resolve imported components (import-following) and read exported literals.
  *
- * @param {{ onUnknown?: (tag: string) => void, sourcePath?: string, imports?: Map<string,string>, depth?: number }} [options]
+ * @param {{ onUnknown?: (tag: string) => void, sourcePath?: string, locale?: string, route?: string, imports?: Map<string,string>, depth?: number }} [options]
  */
 function agenticRules(options = {}) {
   const sourceDir = options.sourcePath ? path.dirname(path.resolve(options.sourcePath)) : null;
@@ -170,6 +172,8 @@ function agenticRules(options = {}) {
   const context = {
     sourceDir,
     sourcePath: options.sourcePath ? path.resolve(options.sourcePath) : null,
+    locale: options.locale ?? null,
+    route: options.route ?? null,
     imports,
     exports: exportsMap,
     resolve(id) {
@@ -180,6 +184,8 @@ function agenticRules(options = {}) {
       return transformMdx(readFileSync(abs, 'utf8'), {
         onUnknown: options.onUnknown,
         sourcePath: abs,
+        locale: options.locale,
+        route: options.route,
         depth: depth + 1,
       }).trim();
     },
@@ -235,7 +241,7 @@ function agenticRules(options = {}) {
  * Transform MDX source into agentic Markdown text.
  *
  * @param {string} source
- * @param {{ onUnknown?: (tag: string) => void, sourcePath?: string, depth?: number }} [options]
+ * @param {{ onUnknown?: (tag: string) => void, sourcePath?: string, locale?: string, route?: string, depth?: number }} [options]
  * @returns {string}
  */
 export function transformMdx(source, options = {}) {
