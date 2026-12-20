@@ -1,0 +1,2 @@
+# The packages of each tool. The site's own list of ignored paths does not reach in here.
+node_modules/
