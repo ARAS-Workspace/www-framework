@@ -7,3 +7,15 @@
 # page, so the router's catch-all route draws the not-found page there, inside
 # the layout. The worker serves these documents with a 404.
 not_found_route: /not-found
+
+# The font files every document has the browser fetch at once, each by its name
+# in the build without the hash. The fonts are declared with
+# font-display: optional (src/shared/styles/carbon-config.scss): a visit is
+# drawn in them only when they are there by the first paint. These four are the
+# ones every page asks for. A file that some pages do not use is left out: the
+# page would fetch it for nothing.
+preload_fonts:
+  - IBMPlexSans-Regular-Latin1
+  - IBMPlexSans-Regular-Latin2
+  - IBMPlexSans-SemiBold-Latin1
+  - IBMPlexSans-SemiBold-Latin2

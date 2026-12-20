@@ -97,10 +97,13 @@ const PAGES = buildRouteMap(...ROUTER);
 // address, its default language and the routes its site map leaves out
 // (src/local/site.json), and the languages it is served in (the language
 // module's languages.json). The address the not-found document is rendered
-// from is the prerender's own setting (its config.yaml).
+// from and the fonts every document names are the prerender's own settings
+// (its config.yaml).
 const SITE = readSite(ROOT);
 const ORIGIN = SITE.url.replace(/\/$/, '');
-const NOT_FOUND_ROUTE = yaml.load(readFileSync(path.join(__dirname, 'utils/prerender-utility/config.yaml'), 'utf8')).not_found_route;
+const { not_found_route: NOT_FOUND_ROUTE, preload_fonts: FONTS = [] } = yaml.load(
+  readFileSync(path.join(__dirname, 'utils/prerender-utility/config.yaml'), 'utf8')
+);
 
 if (!HASHED_JS || !HASHED_CSS || !HASHED_WOFF2) {
   console.error('[test-worker] could not locate hashed js/css/woff2 fixtures in dist/');
@@ -621,13 +624,32 @@ async function run() {
     expect(count > 0, `no page names one, and the build has ${sheets.length}`);
   });
 
-  await test('every script and style sheet a document names is served as one', async () => {
+  await testIf(FONTS.length > 0, 'the prerender names no font', 'every document names the fonts of the prerender, as its style sheet asks for them', async () => {
+    const sheet = (await probe(named(shell, 'stylesheet')[0])).body;
+    for (const page of [...ROUTES, NOWHERE]) {
+      for (const cookie of ['', `preferred_theme=${DARK}; preferred_locale=${OTHER}`]) {
+        const r = await probe(page, { cookie });
+        const links = [...r.body.matchAll(/<link rel="preload" as="font"[^>]*>/g)].map((link) => link[0]);
+        const files = links.map((link) => attributes(link).href);
+        const names = files.map((file) => file.replace(/^\/assets\//, '').replace(/-[\w-]{8}\.woff2$/, ''));
+        expect(names.join(' ') === FONTS.join(' '), `${page}: ${names.join(', ') || 'none'}`);
+        for (const [at, file] of files.entries()) {
+          expect(/\scrossorigin[\s>]/.test(links[at]), `${page}: ${file} would be fetched twice: the link is not crossorigin`);
+          expect(sheet.includes(file), `${page}: no @font-face asks for ${file}`);
+        }
+      }
+    }
+  });
+
+  await test('every script, style sheet and font a document names is served as one', async () => {
     const files = new Map();
     for (const page of [...ROUTES, NOWHERE]) {
       for (const locale of SITE.locales) {
         const r = await probe(`${page}?locale=${locale}`);
         for (const file of named(r, 'modulepreload')) files.set(file, 'javascript');
         for (const file of named(r, 'stylesheet')) files.set(file, 'text/css');
+        // React preloads an image of the page the same way: only the fonts are asked here.
+        for (const link of tags(r, 'link')) if (link.rel === 'preload' && link.as === 'font') files.set(link.href, 'font/woff2');
       }
     }
     for (const [file, type] of files) {

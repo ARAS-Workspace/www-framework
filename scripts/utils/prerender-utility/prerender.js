@@ -13,7 +13,7 @@
  * Requirements: npm --prefix tools/scripts ci
  */
 
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { dirname, join, relative, sep } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import yaml from 'js-yaml';
@@ -42,6 +42,7 @@ const MANIFEST_DIR = join(DIST_DIR, '.vite');
  * @property {string[]} routes
  * @property {string} not_found_route
  * @property {string[]} unlisted_routes
+ * @property {string[]} preload_fonts
  */
 
 /**
@@ -67,7 +68,7 @@ const log = {
  */
 function loadConfig() {
   const site = readSite(PROJECT_ROOT);
-  /** @type {{ not_found_route: string }} */
+  /** @type {{ not_found_route: string, preload_fonts?: string[] }} */
   const own = /** @type {any} */ (yaml.load(readFileSync(CONFIG_PATH, 'utf8')));
   const routes = buildRouteList(ROUTER_PATH, SRC_ROOT);
   const unknown = site.unlistedRoutes.filter((route) => !routes.includes(route));
@@ -83,6 +84,7 @@ function loadConfig() {
     default_theme: site.themes.light,
     not_found_route: own.not_found_route,
     unlisted_routes: site.unlistedRoutes,
+    preload_fonts: own.preload_fonts ?? [],
     routes,
   };
 }
@@ -144,6 +146,22 @@ function collectPageFiles(config) {
   return files;
 }
 
+/**
+ * The links that have the browser fetch the fonts of config.yaml with the
+ * document. A font is always fetched without credentials, and a link that
+ * does not say so (crossorigin) would have it fetched a second time.
+ * @param {Config} config
+ * @returns {string[]}
+ */
+function fontLinks(config) {
+  const assets = readdirSync(join(DIST_DIR, 'assets'));
+  return config.preload_fonts.map((name) => {
+    const files = assets.filter((file) => file.replace(/-[\w-]{8}\.woff2$/, '') === name);
+    if (files.length !== 1) throw new Error(`config.yaml: preload_fonts names ${name}, and the build has ${files.length} files of that name`);
+    return `<link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/${files[0]}">`;
+  });
+}
+
 const attr = (/** @type {unknown} */ value) => String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
 /**
@@ -185,13 +203,14 @@ const SHELL = {
  * @param {(url: string, locale: string, theme: string) => Promise<{ html: string, head: any }>} render
  * @param {string} shell
  * @param {Map<string, { scripts: string[], styles: string[] }>} files
+ * @param {string[]} fonts
  * @param {string} route
  * @param {string} locale
  * @param {string} theme
  * @param {Config} config
  * @returns {Promise<RenderedDocument | null>} null when the render failed
  */
-async function prerenderRoute(render, shell, files, route, locale, theme, config) {
+async function prerenderRoute(render, shell, files, fonts, route, locale, theme, config) {
   // Filename pattern: index[.theme][.locale].html
   const outputFile = route === '/' ? 'index' : `${route.replace(/^\//, '')}/index`;
   const themeSuffix = theme === config.default_theme ? '' : `.${theme}`;
@@ -215,6 +234,7 @@ async function prerenderRoute(render, shell, files, route, locale, theme, config
     const links = files.get(`${route}|${locale}`);
     const inHead = [
       ...(rendered.head ? headMarkup(rendered.head) : []),
+      ...fonts,
       ...(links?.scripts ?? []).map((file) => `<link rel="modulepreload" as="script" crossorigin href="/${file}">`),
       ...(links?.styles ?? []).map((file) => `<link rel="stylesheet" crossorigin href="/${file}">`),
     ];
@@ -260,6 +280,7 @@ async function prerenderAll(config) {
   if (unwritten) throw new Error(`dist/index.html asks for ${unwritten.join(', ')}: the build did not write the site's values into it`);
 
   const files = collectPageFiles(config);
+  const fonts = fontLinks(config);
   // The manifest is the build's own record, not a file of the site.
   rmSync(MANIFEST_DIR, { recursive: true, force: true });
 
@@ -283,7 +304,7 @@ async function prerenderAll(config) {
 
   const results = [];
   for (const { route, locale, theme } of tasks) {
-    results.push(await prerenderRoute(render, shell, files, route, locale, theme, config));
+    results.push(await prerenderRoute(render, shell, files, fonts, route, locale, theme, config));
   }
 
   // Written after the last render. The home document takes the shell's place
