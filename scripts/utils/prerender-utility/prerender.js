@@ -6,7 +6,7 @@
  * Cookie-based locale: output as index[.theme][.locale].html
  *
  * The documents are React's own server render of the application
- * (src/entry-server.tsx, built by `npm run build:server`), set into the shell
+ * (base/entry/entry-server.tsx, built by `npm run build:server`), set into the shell
  * the client build wrote. The browser adopts them as they stand.
  *
  * Usage: npm run prod

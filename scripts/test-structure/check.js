@@ -12,7 +12,7 @@
 
 /**
  * The structure check: src/ read as text and held to the rule its folders
- * follow.
+ * follow. The entries every site starts from (base/entry) are read with it.
  *
  * The rule in short. A folder with a door (index.ts or index.tsx) is a unit:
  * a component in a folder that carries its name, or a module that does one
@@ -84,6 +84,10 @@ const LOCAL = 'src/local/';
 const PAGES = 'src/pages/';
 /** The file the languages are read from, the language module's own: a key of it is a language. */
 const LANGUAGES_FROM = 'src/shared/i18n/languages.json';
+/** Where the entry files stand, outside src/. They take the site and the shared modules like any other file. */
+const ENTRIES = 'base/entry';
+/** The TypeScript settings every site extends. The aliases are read from them. */
+const SETTINGS = 'base/tsconfig.json';
 
 const RULES = {
   1: 'the shared modules take nothing of the site, and the site nothing of its pages',
@@ -113,13 +117,14 @@ const log = (msg) => console.log(`[test-structure] ${msg}`);
 const section = (title) => console.log(`\n── ${title} ${'─'.repeat(Math.max(1, 66 - title.length))}`);
 const read = (file) => readFileSync(path.join(ROOT, file), 'utf8');
 
-// ── What stands under src/ ───────────────────────────────────────────────────
+// ── What is read ─────────────────────────────────────────────────────────────
 
 /** Every file under a folder, as a path from the repository's root. */
 function walk(dir) {
   const found = [];
   for (const name of readdirSync(path.join(ROOT, dir)).sort()) {
-    if (name === '.DS_Store') continue;
+    // A shared branch hung here as a submodule brings a .git file with it.
+    if (name === '.DS_Store' || name === '.git') continue;
     const entry = path.posix.join(dir, name);
     if (statSync(path.join(ROOT, entry)).isDirectory()) found.push(...walk(entry));
     else found.push(entry);
@@ -127,12 +132,12 @@ function walk(dir) {
   return found;
 }
 
-if (!existsSync(path.join(ROOT, 'src')) || !existsSync(path.join(ROOT, 'tsconfig.json'))) {
-  console.error(`[test-structure] ${ROOT} holds no src/ and tsconfig.json to read`);
+if (!['src', ENTRIES, SETTINGS].every((name) => existsSync(path.join(ROOT, name)))) {
+  console.error(`[test-structure] ${ROOT} holds no src/, ${ENTRIES}/ and ${SETTINGS} to read`);
   process.exit(1);
 }
 
-const FILES = walk('src');
+const FILES = [...walk('src'), ...walk(ENTRIES)];
 const FILE_SET = new Set(FILES);
 const DIRS = new Set();
 for (const file of FILES) {
@@ -153,9 +158,10 @@ const isPage = (dir) => dir.startsWith(PAGES) && !capitalised(dir) && FILE_SET.h
 // ── What each file takes ─────────────────────────────────────────────────────
 
 // The aliases are the ones TypeScript resolves: "@shared/*" → "src/shared/".
-const ALIASES = Object.entries(JSON.parse(read('tsconfig.json')).compilerOptions?.paths ?? {}).map(([from, [to]]) => [
+const ALIASES = Object.entries(JSON.parse(read(SETTINGS)).compilerOptions?.paths ?? {}).map(([from, [to]]) => [
   from.replace(/\*$/, ''),
-  path.posix.normalize(to.replace(/\*$/, '')),
+  // ${configDir} is the folder of the site that extends the settings.
+  path.posix.normalize(to.replace('${configDir}/', '').replace(/\*$/, '')),
 ]);
 
 // An import or export line starts its own line, so a line of a comment
@@ -479,7 +485,7 @@ let exceptions = 0;
 
 section('what is read');
 const languages = LANGUAGES.map((name) => name.replace(/\.json$/, '')).join(', ') || 'none';
-console.log(`  ${FILES.length} files under src/, ${TAKES.length} project paths taken, ${UNITS.length} units, languages: ${languages}`);
+console.log(`  ${FILES.length} files under src/ and ${ENTRIES}/, ${TAKES.length} project paths taken, ${UNITS.length} units, languages: ${languages}`);
 console.log(`  ${MODULES.length} shared modules on ${STEPS.length} steps`);
 for (const line of [...LOST, ...unreadable]) console.log(`  ✗ ${line}`);
 if (LOST.length + unreadable.length > 0) differ += 1;
