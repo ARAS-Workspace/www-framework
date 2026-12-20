@@ -30,7 +30,9 @@
  * One more section holds what a search engine is told: the address a document
  * names for itself, the site map and what the worker serves at that address
  * agree, and both list the languages in one order, the default one first. The
- * site map gives a page the date the page gives itself.
+ * site map gives a page the date the page gives itself. A page that asks to
+ * stay out of indexes names no address of its own, as the not-found document
+ * does, and the site map leaves it out.
  *
  * The last section is the exception to the first paragraph. The worker has an
  * answer for a file that is missing, and a whole build misses none. There the
@@ -765,8 +767,16 @@ async function run() {
       }
     });
 
+  // Whether a document asks to stay out of indexes. A page that asks it names
+  // no address of its own (src/shared/seo/SEO.tsx), as the not-found document
+  // does, and the site map leaves it out. Read from the document the bare
+  // address serves.
+  const staysOut = (r) => tags(r, 'meta').some((meta) => meta.name === 'robots' && /\bnoindex\b/.test(meta.content ?? ''));
+  const UNINDEXED = [];
+  for (const route of ROUTES) if (staysOut(await probe(route))) UNINDEXED.push(route);
+
   await test('each page names its own address in each language, and the worker serves that language there', async () => {
-    for (const route of ROUTES) {
+    for (const route of ROUTES.filter((route) => !UNINDEXED.includes(route))) {
       for (const locale of SITE.locales) {
         const own = addressOf(route, locale);
         const at = `${route} in ${locale}`;
@@ -787,6 +797,23 @@ async function run() {
         expect(fallback === addressOf(route, SITE.defaultLocale), `${at}: x-default is ${fallback}`);
         const shared = tags(r, 'meta').find((meta) => meta.property === 'og:url')?.content;
         expect(shared === own, `${at}: og:url is ${shared}`);
+      }
+    }
+  });
+
+  await testIf(UNINDEXED.length > 0, 'no page asks to stay out of indexes', 'a page that asks to stay out of indexes does so in each language, names no address of its own, and the site map leaves it out', async () => {
+    for (const route of UNINDEXED) {
+      expect(SITE.unlistedRoutes.includes(route), `${route}: asks to stay out of indexes, and site.json does not leave it out of the site map`);
+      for (const locale of SITE.locales) {
+        const own = addressOf(route, locale);
+        const at = `${route} in ${locale}`;
+        const r = await probe(own.slice(ORIGIN.length));
+        expect(r.status === 200 && langOf(r) === locale, `${at}: ${own} answers ${r.status}, a document in ${langOf(r)}`);
+        expect(staysOut(r), `${at}: the document does not ask to stay out of indexes`);
+        const head = r.body.replace(/\s+/g, ' ');
+        expect(!/rel="canonical"/.test(head), `${at}: a canonical link`);
+        expect(!/hreflang=/.test(head), `${at}: an hreflang link`);
+        expect(!/property="og:url"/.test(head), `${at}: an og:url`);
       }
     }
   });
