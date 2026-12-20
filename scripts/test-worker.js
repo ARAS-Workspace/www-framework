@@ -124,10 +124,14 @@ const { light: LIGHT, dark: DARK } = SITE.themes;
 const UNKNOWN = 'xx';
 const LONGER_LOCALE = `${OTHER}x`;
 const LONGER_THEME = `${DARK}x`;
-// The pages beside the home page. One of them stands for all where a test
-// asks for a single one.
+// The pages beside the home page. A site of one page has none, and what can
+// only be seen on such a page is not tried there.
 const SUBPAGES = ROUTES.filter((route) => route !== '/');
-const SUBPAGE = SUBPAGES[0];
+const ONE_PAGE = 'the home page is the only page';
+// The page that stands for all where a test asks for a single one, and the
+// path its files stand under. It is the home page where there is no other.
+const PAGE = SUBPAGES[0] ?? '/';
+const UNDER = PAGE.replace(/\/$/, '');
 // The pages that ship an llms text (the committed llms/ folder of the page,
 // which the build copies), and the ones that do not.
 const hasText = (route) => SITE.locales.every((locale) => existsSync(path.join(PAGES.get(route), 'llms', `${locale}.txt`)));
@@ -136,8 +140,8 @@ const WITHOUT_TEXT = SUBPAGES.filter((route) => !existsSync(path.join(PAGES.get(
 // An address no page and no file stands behind.
 const NOWHERE = '/no-page-stands-here';
 
-if (!OTHER || !SUBPAGE) {
-  console.error('[test-worker] the suite asks for a second language and for a page beside the home page: the site has no such example');
+if (!OTHER) {
+  console.error('[test-worker] the suite asks for a second language: the site has no such example');
   process.exit(1);
 }
 
@@ -319,11 +323,11 @@ async function run() {
     expect(themeOf(r) === LIGHT, `the document is in the ${themeOf(r)} theme`);
   });
 
-  await test('a locale and a theme the site does not have leave a subpage as it is', async () => {
+  await testIf(SUBPAGES.length > 0, ONE_PAGE, 'a locale and a theme the site does not have leave a subpage as it is', async () => {
     // The home page hides such a value: the asset store answers a file it does
     // not hold with the home document. A subpage shows it.
-    const plain = await probe(SUBPAGE);
-    for (const [asked, cookie] of [[`${SUBPAGE}?locale=${UNKNOWN}`, ''], [SUBPAGE, `preferred_locale=${LONGER_LOCALE}`], [SUBPAGE, `preferred_theme=${LONGER_THEME}`]]) {
+    const plain = await probe(PAGE);
+    for (const [asked, cookie] of [[`${PAGE}?locale=${UNKNOWN}`, ''], [PAGE, `preferred_locale=${LONGER_LOCALE}`], [PAGE, `preferred_theme=${LONGER_THEME}`]]) {
       const r = await probe(asked, cookie ? { cookie } : {});
       const what = `${asked} ${cookie}`.trim();
       expect(r.status === 200, `${what}: status ${r.status}`);
@@ -413,7 +417,7 @@ async function run() {
     expect(header(r, 'cache-control') === 'no-cache', `Cache-Control ${header(r, 'cache-control')}`);
   });
 
-  await test('a page asked for by its file redirects to the page', async () => {
+  await testIf(SUBPAGES.length > 0, ONE_PAGE, 'a page asked for by its file redirects to the page', async () => {
     for (const page of SUBPAGES) {
       for (const asked of [`${page}/index.html`, `${page}.html`]) {
         const r = await probe(asked);
@@ -423,7 +427,7 @@ async function run() {
     }
   });
 
-  await test('a route in another letter case redirects to the route', async () => {
+  await testIf(SUBPAGES.length > 0, ONE_PAGE, 'a route in another letter case redirects to the route', async () => {
     for (const page of SUBPAGES) {
       const asked = page.toUpperCase();
       const r = await probe(asked);
@@ -433,13 +437,13 @@ async function run() {
   });
 
   await test('a redirect keeps the query string', async () => {
-    const r = await probe(`${SUBPAGE}/index.html?locale=${OTHER}`);
+    const r = await probe(`${UNDER}/index.html?locale=${OTHER}`);
     expect(r.status === 308, `status ${r.status}`);
-    expect(header(r, 'location') === `${SUBPAGE}?locale=${OTHER}`, `Location ${header(r, 'location')}`);
+    expect(header(r, 'location') === `${PAGE}?locale=${OTHER}`, `Location ${header(r, 'location')}`);
   });
 
   await test('an .html address with no page behind it is a 404, a variant file by its name included', async () => {
-    for (const asked of ['/no-such.html', `${SUBPAGE}/index.${OTHER}.html`, `/index.${DARK}.html`]) {
+    for (const asked of ['/no-such.html', `${UNDER}/index.${OTHER}.html`, `/index.${DARK}.html`]) {
       const r = await probe(asked);
       expect(r.status === 404, `${asked}: status ${r.status}`);
     }
@@ -553,12 +557,12 @@ async function run() {
   });
 
   await test('Accept: text/html keeps the page HTML', async () => {
-    const r = await probe(WITH_TEXT[0] ?? SUBPAGE, { accept: 'text/html' });
+    const r = await probe(WITH_TEXT[0] ?? PAGE, { accept: 'text/html' });
     expect(header(r, 'content-type').startsWith('text/html'), header(r, 'content-type'));
   });
 
   await test('Accept: */* means no preference — HTML stays primary', async () => {
-    const r = await probe(WITH_TEXT[0] ?? SUBPAGE, { accept: '*/*' });
+    const r = await probe(WITH_TEXT[0] ?? PAGE, { accept: '*/*' });
     expect(header(r, 'content-type').startsWith('text/html'), header(r, 'content-type'));
   });
 
@@ -573,12 +577,12 @@ async function run() {
   section('5. The document — variant chain');
 
   await test('a real route resolves its variant', async () => {
-    const r = await probe(SUBPAGE);
+    const r = await probe(PAGE);
     expect(r.status === 200, `status ${r.status}`);
     expect(langOf(r) === DEFAULT, `the document is in ${langOf(r)}`);
   });
 
-  await test('a trailing slash is the same page', async () => {
+  await testIf(SUBPAGES.length > 0, ONE_PAGE, 'a trailing slash is the same page', async () => {
     for (const page of SUBPAGES) {
       const plain = await probe(page);
       const r = await probe(`${page}/`);
@@ -587,7 +591,7 @@ async function run() {
     }
   });
 
-  await test('the full matrix resolves: the other theme and the other language on every subpage', async () => {
+  await testIf(SUBPAGES.length > 0, ONE_PAGE, 'the full matrix resolves: the other theme and the other language on every subpage', async () => {
     for (const page of SUBPAGES) {
       const r = await probe(page, { cookie: `preferred_theme=${DARK}; preferred_locale=${OTHER}` });
       expect(themeOf(r) === DARK, `${page}: the theme is lost: the document is in the ${themeOf(r)} theme`);
@@ -734,7 +738,7 @@ async function run() {
 
   await test('no miss carries the home document', async () => {
     const home = await probe('/');
-    for (const asked of [NOWHERE, `${SUBPAGE}${NOWHERE}`, '/no-such.html', '/no-such-image.png', '/.env']) {
+    for (const asked of [NOWHERE, `${UNDER}${NOWHERE}`, '/no-such.html', '/no-such-image.png', '/.env']) {
       const r = await probe(asked);
       expect(sha(r.body) !== sha(home.body), `${asked}: the home document`);
     }
@@ -871,8 +875,8 @@ async function run() {
   const BOTH = { cookie: `preferred_theme=${DARK}; preferred_locale=${OTHER}` };
 
   await test('a page without its llms text in a language gives the default one, and says which it is', async () => {
-    const text = `${SUBPAGE}/llms/${DEFAULT}.txt`;
-    const r = await askOver([text], `${SUBPAGE}/llms.txt?locale=${OTHER}`);
+    const text = `${UNDER}/llms/${DEFAULT}.txt`;
+    const r = await askOver([text], `${UNDER}/llms.txt?locale=${OTHER}`);
     expect(r.status === 200 && r.body === text, `${r.status}, ${r.body}`);
     expect(header(r, 'content-language') === DEFAULT, `Content-Language ${header(r, 'content-language')}`);
   });
@@ -890,17 +894,17 @@ async function run() {
   });
 
   await test('a page without its document in a theme keeps the language, not the theme', async () => {
-    const inLanguage = `${SUBPAGE}/index.${OTHER}.html`;
-    const r = await askOver([inLanguage, `${SUBPAGE}/index.${DARK}.html`, `${SUBPAGE}/index.html`], SUBPAGE, BOTH);
+    const inLanguage = `${UNDER}/index.${OTHER}.html`;
+    const r = await askOver([inLanguage, `${UNDER}/index.${DARK}.html`, `${UNDER}/index.html`], PAGE, BOTH);
     expect(r.status === 200 && r.body === inLanguage, `${r.status}, ${r.body}`);
     expect(header(r, 'content-language') === OTHER, `Content-Language ${header(r, 'content-language')}`);
   });
 
   await test('a page without a document in a language gives the default one, and says which it is', async () => {
-    const inTheme = `${SUBPAGE}/index.${DARK}.html`;
-    const bare = `${SUBPAGE}/index.html`;
+    const inTheme = `${UNDER}/index.${DARK}.html`;
+    const bare = `${UNDER}/index.html`;
     for (const [held, served] of [[[inTheme, bare], inTheme], [[bare], bare]]) {
-      const r = await askOver(held, SUBPAGE, BOTH);
+      const r = await askOver(held, PAGE, BOTH);
       expect(r.status === 200 && r.body === served, `${r.status}, ${r.body}, not ${served}`);
       expect(header(r, 'content-language') === DEFAULT, `${served}: Content-Language ${header(r, 'content-language')}`);
     }
@@ -908,9 +912,9 @@ async function run() {
 
   await test('a page without any document is a 404: the not-found document, or the plain answer without one', async () => {
     const document = `${NOT_FOUND_ROUTE}/index.html`;
-    const r = await askOver([document], SUBPAGE);
+    const r = await askOver([document], PAGE);
     expect(r.status === 404 && r.body === document, `${r.status}, ${r.body}`);
-    const plain = await askOver([], SUBPAGE);
+    const plain = await askOver([], PAGE);
     expect(plain.status === 404 && plain.body === 'Not Found\n', `${plain.status}, ${JSON.stringify(plain.body)}`);
   });
 }
@@ -924,7 +928,7 @@ if (EXTERNAL) {
   await startServer();
 }
 
-log(`languages ${SITE.locales.join(', ')}, themes ${LIGHT} and ${DARK}, ${ROUTES.length} pages, ${WITH_TEXT.length} of them beside the home page with an llms text. The page of the single examples: ${SUBPAGE}`);
+log(`languages ${SITE.locales.join(', ')}, themes ${LIGHT} and ${DARK}, ${ROUTES.length} pages, ${WITH_TEXT.length} of them beside the home page with an llms text. The page of the single examples: ${PAGE}`);
 try {
   await run();
 } finally {
