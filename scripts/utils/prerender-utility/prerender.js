@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 
 /**
- * SSG Pre-Rendering Pipeline — emrearas.com
+ * SSG Pre-Rendering Pipeline
  *
- * Adapted from emrearas.com prerender utility.
  * Cookie-based locale: output as index[.theme][.locale].html
  *
  * The documents are React's own server render of the application

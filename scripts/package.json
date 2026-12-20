@@ -1,8 +1,8 @@
 {
-  "name": "emrearascom-www-scripts",
+  "name": "site-scripts",
   "private": true,
   "type": "module",
-  "description": "Build-time scripts for emrearas.com: routes, covers, icons, prerender and llms",
+  "description": "Build-time scripts of the site: routes, covers, icons, prerender and llms",
   "author": "Rıza Emre ARAS <r.emrearas@proton.me>",
   "license": "AGPL-3.0-or-later",
   "dependencies": {

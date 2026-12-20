@@ -12,7 +12,7 @@ const ROUTES = __ROUTES__;
 const NOT_FOUND_ROUTE = __NOT_FOUND_ROUTE__;
 
 // ─────────────────────────────────────────────────────────────────────────────
-// emrearas.com edge worker. Every request flows through seven stages, in order:
+// The site's edge worker. Every request flows through seven stages, in order:
 //
 //   0. negotiation           locale (query → cookie → default), theme (cookie)
 //   1. llms endpoints        <route>/llms.txt, /llms-full.txt → negotiated markdown
@@ -104,8 +104,8 @@ function detectTheme(request) {
 /**
  * Match a path against the routes the build prerendered. A trailing slash is
  * the same page. A path that differs from a route only in letter case, or that
- * names a page by its file (`/index.html`, `/privacy/index.html`,
- * `/privacy.html`), is not a page of its own: it redirects to the route, the
+ * names a page by its file (`/index.html`, `/<route>/index.html`,
+ * `/<route>.html`), is not a page of its own: it redirects to the route, the
  * way the client router and a static host read such an address.
  * @param {string} pathname
  * @returns {{ route: string } | { redirect: string } | null} null when no page stands behind the path
