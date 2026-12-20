@@ -1,16 +1,20 @@
 #!/usr/bin/env node
 /**
- * Generate self-signed SSL certificate for local development.
- * Enables HTTPS with custom domain for prerender DNS override.
+ * Generate a self-signed TLS certificate for local development.
+ *
+ * The certificate names the host of the site (src/local/site.json), the same
+ * host without www, and localhost, so the development server can be opened at
+ * any of them.
  *
  * Usage: node tools/scripts/generate_development_certificate.js
  * Output: certs/cert.pem, certs/key.pem
  */
 
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { existsSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { readSite, siteHost } from './lib/site.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -35,19 +39,21 @@ function main() {
     const certPath = join(CERTS_DIR, 'cert.pem');
     const keyPath = join(CERTS_DIR, 'key.pem');
 
-    const opensslCommand = [
-      'openssl req -x509',
-      '-newkey rsa:2048',
-      `-keyout ${keyPath}`,
-      `-out ${certPath}`,
-      '-days 730',
-      '-nodes',
-      '-subj "/CN=www.emrearas.com/O=emrearas.com/C=TR"',
-      '-addext "subjectAltName=DNS:www.emrearas.com,DNS:emrearas.com,DNS:localhost,IP:127.0.0.1"',
-    ].join(' ');
+    const { host, name } = siteHost(readSite(PROJECT_ROOT));
+    const names = [...new Set([host, name, 'localhost'])].map((named) => `DNS:${named}`);
+    const request = [
+      ['req', '-x509'],
+      ['-newkey', 'rsa:2048'],
+      ['-keyout', keyPath],
+      ['-out', certPath],
+      ['-days', '730'],
+      ['-nodes'],
+      ['-subj', `/CN=${host}/O=${name}`],
+      ['-addext', `subjectAltName=${[...names, 'IP:127.0.0.1'].join(',')}`],
+    ].flat();
 
-    log.info('Generating certificate with OpenSSL...');
-    execSync(opensslCommand, { cwd: PROJECT_ROOT, stdio: 'pipe' });
+    log.info(`Generating certificate for ${host} with OpenSSL...`);
+    execFileSync('openssl', request, { cwd: PROJECT_ROOT, stdio: 'pipe' });
 
     log.success('Certificate generated successfully!');
     log.info(`  - ${certPath}`);

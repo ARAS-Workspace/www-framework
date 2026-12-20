@@ -243,6 +243,10 @@ async function prerenderAll(config) {
       throw new Error(`dist/index.html is not the shell of the client build (its ${name} part is not there once). Run npm run build first`);
     }
   }
+  // Every document carries what the shell says of the site. A value that was
+  // not written into it (lib/shell.js) would stand in all of them by its name.
+  const unwritten = shell.match(/%SITE_\w+%/g);
+  if (unwritten) throw new Error(`dist/index.html asks for ${unwritten.join(', ')}: the build did not write the site's values into it`);
 
   const files = collectPageFiles(config);
   // The manifest is the build's own record, not a file of the site.

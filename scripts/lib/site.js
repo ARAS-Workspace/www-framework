@@ -83,3 +83,15 @@ export function readSite(root) {
   if (problems.length > 0) throw new Error(`${SITE_FILE}: ${problems.join(', ')}`);
   return { ...site, locales: [site.defaultLocale, ...languages.filter((name) => name !== site.defaultLocale)] };
 }
+
+/**
+ * The host of the site as its address names it, and the same host without
+ * www, which is the name the site is called by in a text.
+ *
+ * @param {Site} site
+ * @returns {{ host: string, name: string }}
+ */
+export function siteHost(site) {
+  const host = new URL(site.url).hostname;
+  return { host, name: host.replace(/^www\./, '') };
+}
