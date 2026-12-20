@@ -68,14 +68,26 @@ function postDir(slug) {
   return path.join(POSTS_DIR, slug);
 }
 
-/** Read, mutate and write a post's meta.json, preserving 2-space formatting. */
-function editMeta(dir, mutate) {
+/**
+ * Write dates into a post's meta.json. Each value is replaced where it stands
+ * in the text, so the rest of the file stays the way it was written.
+ *
+ * @param {string} dir
+ * @param {Record<string, string>} dates  The fields of `kv` and their new values.
+ */
+function stampMeta(dir, dates) {
   const metaPath = path.join(dir, 'meta.json');
   if (!existsSync(metaPath)) die(`meta.json not found: ${metaPath}`);
-  const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
-  mutate(meta);
-  writeFileSync(metaPath, `${JSON.stringify(meta, null, 2)}\n`, 'utf8');
-  return meta;
+  let text = readFileSync(metaPath, 'utf8');
+  const { kv } = JSON.parse(text);
+  for (const [name, stamp] of Object.entries(dates)) {
+    const field = new RegExp(`("${name}"\\s*:\\s*)"[^"]*"`, 'g');
+    if (typeof kv?.[name] !== 'string' || text.match(field)?.length !== 1) {
+      die(`${metaPath}: expected one date under kv.${name}`);
+    }
+    text = text.replace(field, (_, before) => `${before}"${stamp}"`);
+  }
+  writeFileSync(metaPath, text, 'utf8');
 }
 
 /** The words of a list as a sentence reads them: 'a', 'a and b', 'a, b and c'. */
@@ -99,9 +111,7 @@ function createPost(slug) {
   mkdirSync(POSTS_DIR, { recursive: true });
   cpSync(TEMPLATE_DIR, dir, { recursive: true });
 
-  editMeta(dir, (meta) => {
-    meta.kv = { createdAt: stamp, updatedAt: stamp };
-  });
+  stampMeta(dir, { createdAt: stamp, updatedAt: stamp });
 
   // What a post holds for each language of the site: a seo block in
   // meta.json and a body file, index.mdx in the default language and
@@ -121,11 +131,9 @@ function createPost(slug) {
 function touchPost(slug) {
   const dir = postDir(slug);
   if (!existsSync(dir)) die(`post not found: ${dir}`);
-  const meta = editMeta(dir, (m) => {
-    m.kv = m.kv ?? {};
-    m.kv.updatedAt = nowStamp();
-  });
-  log(`bumped updatedAt for '${slug}' → ${meta.kv.updatedAt}`);
+  const stamp = nowStamp();
+  stampMeta(dir, { updatedAt: stamp });
+  log(`bumped updatedAt for '${slug}' → ${stamp}`);
 }
 
 // ── Entry ──────────────────────────────────────────────────────────
