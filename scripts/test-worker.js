@@ -31,6 +31,10 @@
  * names for itself, the site map and what the worker serves at that address
  * agree, and both list the languages in one order, the default one first.
  *
+ * The suite knows no site. Its pages, its languages and its two themes are
+ * read from where the build reads them, and the examples the tests ask for
+ * are picked from those. The run prints the ones it picked.
+ *
  * Usage:
  *   npm run prod           # the suite tests the build output — build first
  *   npm run test:worker    # spawns wrangler on a scratch port, tears it down
@@ -43,7 +47,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
-import { buildRouteList } from './lib/route-sources.js';
+import { buildRouteList, buildRouteMap } from './lib/route-sources.js';
 import { readSite } from './lib/site.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -79,17 +83,53 @@ const HASHED_WOFF2 = assetNames.find((n) => n.endsWith('.woff2'));
 // The routes are not read from the build: they are the site's, taken from the
 // router through the library the prerender takes them from. A build that
 // lacks one of them fails the route tests.
-const ROUTES = buildRouteList(path.join(ROOT, 'src/router/index.tsx'), path.join(ROOT, 'src'));
+const ROUTER = [path.join(ROOT, 'src/router/index.tsx'), path.join(ROOT, 'src')];
+const ROUTES = buildRouteList(...ROUTER);
+// The folder each page is written in, by its route.
+const PAGES = buildRouteMap(...ROUTER);
 // What the site says of itself, from the files the build reads it from: its
 // address and its default language (src/local/site.json), the languages it
-// is served in (the language module's languages.json), and the routes the
-// prerender leaves out of the site map (its own config.yaml).
+// is served in (the language module's languages.json), and the prerender's
+// own settings (its config.yaml): the routes it leaves out of the site map,
+// and the address it renders the not-found document from.
 const SITE = readSite(ROOT);
 const ORIGIN = SITE.url.replace(/\/$/, '');
-const UNLISTED = yaml.load(readFileSync(path.join(__dirname, 'utils/prerender-utility/config.yaml'), 'utf8')).exclude_from_sitemap ?? [];
+const PRERENDER = yaml.load(readFileSync(path.join(__dirname, 'utils/prerender-utility/config.yaml'), 'utf8'));
+const UNLISTED = PRERENDER.exclude_from_sitemap ?? [];
 
 if (!HASHED_JS || !HASHED_CSS || !HASHED_WOFF2) {
   console.error('[test-worker] could not locate hashed js/css/woff2 fixtures in dist/');
+  process.exit(1);
+}
+
+// ── Examples from the site ───────────────────────────────────────────────────
+// What the tests ask the worker for, picked from what the site has.
+
+// The language and the theme a visitor who has chosen none is served, and
+// the other ones a visitor may choose.
+const DEFAULT = SITE.defaultLocale;
+const OTHER = SITE.locales.find((locale) => locale !== DEFAULT);
+const { light: LIGHT, dark: DARK } = SITE.themes;
+// Names the site does not have: a language no site is served in, and a
+// language and a theme with a letter too many, which a match by the first
+// letters alone would take.
+const UNKNOWN = 'xx';
+const LONGER_LOCALE = `${OTHER}x`;
+const LONGER_THEME = `${DARK}x`;
+// The pages beside the home page. One of them stands for all where a test
+// asks for a single one.
+const SUBPAGES = ROUTES.filter((route) => route !== '/');
+const SUBPAGE = SUBPAGES[0];
+// The pages that ship an llms text (the committed llms/ folder of the page,
+// which the build copies), and the ones that do not.
+const hasText = (route) => SITE.locales.every((locale) => existsSync(path.join(PAGES.get(route), 'llms', `${locale}.txt`)));
+const WITH_TEXT = SUBPAGES.filter(hasText);
+const WITHOUT_TEXT = SUBPAGES.filter((route) => !existsSync(path.join(PAGES.get(route), 'llms')));
+// An address no page and no file stands behind.
+const NOWHERE = '/no-page-stands-here';
+
+if (!OTHER || !SUBPAGE) {
+  console.error('[test-worker] the suite asks for a second language and for a page beside the home page: the site has no such example');
   process.exit(1);
 }
 
@@ -146,6 +186,7 @@ process.on('SIGINT', () => {
 
 let pass = 0;
 let fail = 0;
+let untried = 0;
 
 // Redirects are never followed: a 308 is part of the contract under test,
 // and following it would assert the wrong URL's behavior.
@@ -181,6 +222,17 @@ async function test(name, fn) {
   }
 }
 
+/**
+ * A test of something a site may be without, such as a page that ships no
+ * llms text. Where the site has no example of it the line says so and the
+ * last line counts it: it is not a pass.
+ */
+async function testIf(example, missing, name, fn) {
+  if (example) return test(name, fn);
+  untried += 1;
+  console.log(`  – ${name} — not tried: ${missing}`);
+}
+
 const section = (title) => console.log(`\n── ${title} ${'─'.repeat(Math.max(1, 66 - title.length))}`);
 
 // ── The suite ────────────────────────────────────────────────────────────────
@@ -188,83 +240,83 @@ const section = (title) => console.log(`\n── ${title} ${'─'.repeat(Math.ma
 async function run() {
   section('0. Negotiation — locale (query → cookie → default), theme (cookie)');
 
-  await test('default document is Turkish, white, no-cache, Vary set', async () => {
+  await test(`the default document is in ${DEFAULT} and ${LIGHT}, no-cache, Vary set`, async () => {
     const r = await probe('/');
     expect(r.status === 200, `status ${r.status}`);
-    expect(langOf(r) === 'tr', `the document is in ${langOf(r)}`);
-    expect(themeOf(r) === 'white', `the document is in the ${themeOf(r)} theme`);
-    expect(header(r, 'content-language') === 'tr', `Content-Language ${header(r, 'content-language')}`);
+    expect(langOf(r) === DEFAULT, `the document is in ${langOf(r)}`);
+    expect(themeOf(r) === LIGHT, `the document is in the ${themeOf(r)} theme`);
+    expect(header(r, 'content-language') === DEFAULT, `Content-Language ${header(r, 'content-language')}`);
     expect(header(r, 'cache-control') === 'no-cache', `Cache-Control ${header(r, 'cache-control')}`);
     expect(header(r, 'vary') === 'Accept, Cookie', `Vary ${header(r, 'vary')}`);
   });
 
-  await test('?locale=en switches the document', async () => {
-    const r = await probe('/?locale=en');
-    expect(langOf(r) === 'en', `the document is in ${langOf(r)}`);
-    expect(header(r, 'content-language') === 'en', `Content-Language ${header(r, 'content-language')}`);
+  await test('?locale= switches the document', async () => {
+    const r = await probe(`/?locale=${OTHER}`);
+    expect(langOf(r) === OTHER, `the document is in ${langOf(r)}`);
+    expect(header(r, 'content-language') === OTHER, `Content-Language ${header(r, 'content-language')}`);
   });
 
   await test('preferred_locale cookie switches the document', async () => {
-    const r = await probe('/', { cookie: 'preferred_locale=en' });
-    expect(langOf(r) === 'en', `the document is in ${langOf(r)}`);
-    expect(header(r, 'content-language') === 'en', `Content-Language ${header(r, 'content-language')}`);
+    const r = await probe('/', { cookie: `preferred_locale=${OTHER}` });
+    expect(langOf(r) === OTHER, `the document is in ${langOf(r)}`);
+    expect(header(r, 'content-language') === OTHER, `Content-Language ${header(r, 'content-language')}`);
   });
 
   await test('explicit query outranks the cookie', async () => {
-    const r = await probe('/?locale=tr', { cookie: 'preferred_locale=en' });
-    expect(langOf(r) === 'tr', `the query did not win: the document is in ${langOf(r)}`);
-    expect(header(r, 'content-language') === 'tr', `Content-Language ${header(r, 'content-language')}`);
+    const r = await probe(`/?locale=${DEFAULT}`, { cookie: `preferred_locale=${OTHER}` });
+    expect(langOf(r) === DEFAULT, `the query did not win: the document is in ${langOf(r)}`);
+    expect(header(r, 'content-language') === DEFAULT, `Content-Language ${header(r, 'content-language')}`);
   });
 
   await test('unknown query locale falls through to the cookie', async () => {
-    const r = await probe('/?locale=de', { cookie: 'preferred_locale=en' });
-    expect(langOf(r) === 'en', `did not fall to the cookie: the document is in ${langOf(r)}`);
-    expect(header(r, 'content-language') === 'en', `Content-Language ${header(r, 'content-language')}`);
+    const r = await probe(`/?locale=${UNKNOWN}`, { cookie: `preferred_locale=${OTHER}` });
+    expect(langOf(r) === OTHER, `did not fall to the cookie: the document is in ${langOf(r)}`);
+    expect(header(r, 'content-language') === OTHER, `Content-Language ${header(r, 'content-language')}`);
   });
 
   await test('unknown query locale without a cookie falls to the default', async () => {
-    const r = await probe('/?locale=de');
-    expect(langOf(r) === 'tr', `did not fall to the default: the document is in ${langOf(r)}`);
-    expect(header(r, 'content-language') === 'tr', `Content-Language ${header(r, 'content-language')}`);
+    const r = await probe(`/?locale=${UNKNOWN}`);
+    expect(langOf(r) === DEFAULT, `did not fall to the default: the document is in ${langOf(r)}`);
+    expect(header(r, 'content-language') === DEFAULT, `Content-Language ${header(r, 'content-language')}`);
   });
 
   await test('malformed locale cookie falls to the default', async () => {
-    const r = await probe('/', { cookie: 'preferred_locale=enx' });
-    expect(langOf(r) === 'tr', `the malformed cookie was honored: the document is in ${langOf(r)}`);
-    expect(header(r, 'content-language') === 'tr', `Content-Language ${header(r, 'content-language')}`);
+    const r = await probe('/', { cookie: `preferred_locale=${LONGER_LOCALE}` });
+    expect(langOf(r) === DEFAULT, `the malformed cookie was honored: the document is in ${langOf(r)}`);
+    expect(header(r, 'content-language') === DEFAULT, `Content-Language ${header(r, 'content-language')}`);
   });
 
-  await test('preferred_theme=g100 switches the document', async () => {
-    const r = await probe('/', { cookie: 'preferred_theme=g100' });
-    expect(themeOf(r) === 'g100', `the document is in the ${themeOf(r)} theme`);
+  await test('preferred_theme cookie switches the document', async () => {
+    const r = await probe('/', { cookie: `preferred_theme=${DARK}` });
+    expect(themeOf(r) === DARK, `the document is in the ${themeOf(r)} theme`);
   });
 
   await test('malformed theme cookie falls to the default, not a prefix match', async () => {
-    const r = await probe('/', { cookie: 'preferred_theme=g100x' });
-    expect(themeOf(r) === 'white', `g100x was prefix-matched: the document is in the ${themeOf(r)} theme`);
+    const r = await probe('/', { cookie: `preferred_theme=${LONGER_THEME}` });
+    expect(themeOf(r) === LIGHT, `${LONGER_THEME} was prefix-matched: the document is in the ${themeOf(r)} theme`);
   });
 
   await test('theme and locale combine', async () => {
-    const r = await probe('/', { cookie: 'preferred_theme=g100; preferred_locale=en' });
-    expect(themeOf(r) === 'g100', `the theme is lost: the document is in the ${themeOf(r)} theme`);
-    expect(langOf(r) === 'en', `the locale is lost: the document is in ${langOf(r)}`);
+    const r = await probe('/', { cookie: `preferred_theme=${DARK}; preferred_locale=${OTHER}` });
+    expect(themeOf(r) === DARK, `the theme is lost: the document is in the ${themeOf(r)} theme`);
+    expect(langOf(r) === OTHER, `the locale is lost: the document is in ${langOf(r)}`);
   });
 
   await test('the theme has no lever in the query', async () => {
-    const r = await probe('/?theme=g100');
-    expect(themeOf(r) === 'white', `the document is in the ${themeOf(r)} theme`);
+    const r = await probe(`/?theme=${DARK}`);
+    expect(themeOf(r) === LIGHT, `the document is in the ${themeOf(r)} theme`);
   });
 
   await test('a locale and a theme the site does not have leave a subpage as it is', async () => {
     // The home page hides such a value: the asset store answers a file it does
     // not hold with the home document. A subpage shows it.
-    const plain = await probe('/privacy');
-    for (const [asked, cookie] of [['/privacy?locale=de', ''], ['/privacy', 'preferred_locale=enx'], ['/privacy', 'preferred_theme=g100x']]) {
+    const plain = await probe(SUBPAGE);
+    for (const [asked, cookie] of [[`${SUBPAGE}?locale=${UNKNOWN}`, ''], [SUBPAGE, `preferred_locale=${LONGER_LOCALE}`], [SUBPAGE, `preferred_theme=${LONGER_THEME}`]]) {
       const r = await probe(asked, cookie ? { cookie } : {});
       const what = `${asked} ${cookie}`.trim();
       expect(r.status === 200, `${what}: status ${r.status}`);
       expect(sha(r.body) === sha(plain.body), `${what}: not the document the page serves by default`);
-      expect(header(r, 'content-language') === 'tr', `${what}: Content-Language ${header(r, 'content-language')}`);
+      expect(header(r, 'content-language') === DEFAULT, `${what}: Content-Language ${header(r, 'content-language')}`);
     }
   });
 
@@ -274,48 +326,52 @@ async function run() {
     const r = await probe('/llms-full.txt');
     expect(r.status === 200, `status ${r.status}`);
     expect(header(r, 'content-type').startsWith('text/markdown'), header(r, 'content-type'));
-    expect(header(r, 'content-language') === 'tr', `Content-Language ${header(r, 'content-language')}`);
+    expect(header(r, 'content-language') === DEFAULT, `Content-Language ${header(r, 'content-language')}`);
     expect(header(r, 'cache-control') === 'no-cache', `Cache-Control ${header(r, 'cache-control')}`);
     expect(header(r, 'vary') === 'Accept, Cookie', `Vary ${header(r, 'vary')}`);
   });
 
-  await test('/llms-full.txt?locale=en is a different document', async () => {
-    const tr = await probe('/llms-full.txt');
-    const en = await probe('/llms-full.txt?locale=en');
-    expect(header(en, 'content-language') === 'en', `Content-Language ${header(en, 'content-language')}`);
-    expect(sha(tr.body) !== sha(en.body), 'tr and en bodies are identical');
+  await test('/llms-full.txt?locale= is a different document', async () => {
+    const own = await probe('/llms-full.txt');
+    const other = await probe(`/llms-full.txt?locale=${OTHER}`);
+    expect(header(other, 'content-language') === OTHER, `Content-Language ${header(other, 'content-language')}`);
+    expect(sha(own.body) !== sha(other.body), `the bodies in ${DEFAULT} and ${OTHER} are identical`);
   });
 
   await test('the locale cookie reaches llms too', async () => {
-    const r = await probe('/llms-full.txt', { cookie: 'preferred_locale=en' });
-    expect(header(r, 'content-language') === 'en', `Content-Language ${header(r, 'content-language')}`);
+    const r = await probe('/llms-full.txt', { cookie: `preferred_locale=${OTHER}` });
+    expect(header(r, 'content-language') === OTHER, `Content-Language ${header(r, 'content-language')}`);
   });
 
   await test('unknown ?locale on llms falls to the default', async () => {
-    const r = await probe('/llms-full.txt?locale=de');
-    expect(header(r, 'content-language') === 'tr', `Content-Language ${header(r, 'content-language')}`);
+    const r = await probe(`/llms-full.txt?locale=${UNKNOWN}`);
+    expect(header(r, 'content-language') === DEFAULT, `Content-Language ${header(r, 'content-language')}`);
   });
 
-  await test('root /llms.txt maps to the home page dump', async () => {
+  await testIf(hasText('/'), 'the home page ships no llms text', 'root /llms.txt maps to the home page dump', async () => {
     const r = await probe('/llms.txt');
     expect(r.status === 200, `status ${r.status}`);
     expect(header(r, 'content-type').startsWith('text/markdown'), header(r, 'content-type'));
   });
 
-  await test('/ai/llms.txt serves the agent page dump', async () => {
-    const r = await probe('/ai/llms.txt');
-    expect(r.status === 200, `status ${r.status}`);
-    expect(header(r, 'content-type').startsWith('text/markdown'), header(r, 'content-type'));
+  await testIf(WITH_TEXT.length > 0, 'no page beside the home page ships an llms text', 'a page that ships an llms text serves it at its own llms.txt', async () => {
+    for (const route of WITH_TEXT) {
+      const r = await probe(`${route}/llms.txt`);
+      expect(r.status === 200, `${route}: status ${r.status}`);
+      expect(header(r, 'content-type').startsWith('text/markdown'), `${route}: ${header(r, 'content-type')}`);
+    }
   });
 
-  await test('a route without llms/ answers a real 404, not the shell', async () => {
-    const r = await probe('/blog/llms.txt');
-    expect(r.status === 404, `status ${r.status}`);
-    expect(header(r, 'content-type').startsWith('text/plain'), header(r, 'content-type'));
+  await testIf(WITHOUT_TEXT.length > 0, 'every page ships an llms text', 'a route without llms/ answers a real 404, not the shell', async () => {
+    for (const route of WITHOUT_TEXT) {
+      const r = await probe(`${route}/llms.txt`);
+      expect(r.status === 404, `${route}: status ${r.status}`);
+      expect(header(r, 'content-type').startsWith('text/plain'), `${route}: ${header(r, 'content-type')}`);
+    }
   });
 
   await test('an unknown route follows the same 404 rule', async () => {
-    const r = await probe('/olmayan/llms.txt');
+    const r = await probe(`${NOWHERE}/llms.txt`);
     expect(r.status === 404, `status ${r.status}`);
   });
 
@@ -346,27 +402,32 @@ async function run() {
   });
 
   await test('a page asked for by its file redirects to the page', async () => {
-    for (const [asked, page] of [['/privacy/index.html', '/privacy'], ['/privacy.html', '/privacy'], ['/blog/index.html', '/blog']]) {
+    for (const page of SUBPAGES) {
+      for (const asked of [`${page}/index.html`, `${page}.html`]) {
+        const r = await probe(asked);
+        expect(r.status === 308, `${asked}: status ${r.status}`);
+        expect(header(r, 'location') === page, `${asked}: Location ${header(r, 'location')}`);
+      }
+    }
+  });
+
+  await test('a route in another letter case redirects to the route', async () => {
+    for (const page of SUBPAGES) {
+      const asked = page.toUpperCase();
       const r = await probe(asked);
       expect(r.status === 308, `${asked}: status ${r.status}`);
       expect(header(r, 'location') === page, `${asked}: Location ${header(r, 'location')}`);
     }
   });
 
-  await test('a route in another letter case redirects to the route', async () => {
-    const r = await probe('/Privacy');
-    expect(r.status === 308, `status ${r.status}`);
-    expect(header(r, 'location') === '/privacy', `Location ${header(r, 'location')}`);
-  });
-
   await test('a redirect keeps the query string', async () => {
-    const r = await probe('/privacy/index.html?locale=en');
+    const r = await probe(`${SUBPAGE}/index.html?locale=${OTHER}`);
     expect(r.status === 308, `status ${r.status}`);
-    expect(header(r, 'location') === '/privacy?locale=en', `Location ${header(r, 'location')}`);
+    expect(header(r, 'location') === `${SUBPAGE}?locale=${OTHER}`, `Location ${header(r, 'location')}`);
   });
 
   await test('an .html address with no page behind it is a 404, a variant file by its name included', async () => {
-    for (const asked of ['/no-such.html', '/privacy/index.en.html', '/index.g100.html']) {
+    for (const asked of ['/no-such.html', `${SUBPAGE}/index.${OTHER}.html`, `/index.${DARK}.html`]) {
       const r = await probe(asked);
       expect(r.status === 404, `${asked}: status ${r.status}`);
     }
@@ -457,65 +518,76 @@ async function run() {
 
   section('4. Markdown negotiation — the same URL, a second representation');
 
-  await test('Accept: text/markdown turns a page into its llms text', async () => {
-    const r = await probe('/privacy', { accept: 'text/markdown' });
-    expect(r.status === 200, `status ${r.status}`);
-    expect(header(r, 'content-type').startsWith('text/markdown'), header(r, 'content-type'));
+  await testIf(WITH_TEXT.length > 0, 'no page beside the home page ships an llms text', 'Accept: text/markdown turns a page into its llms text', async () => {
+    for (const route of WITH_TEXT) {
+      const r = await probe(route, { accept: 'text/markdown' });
+      expect(r.status === 200, `${route}: status ${r.status}`);
+      expect(header(r, 'content-type').startsWith('text/markdown'), `${route}: ${header(r, 'content-type')}`);
+    }
   });
 
-  await test('the home page has its markdown too', async () => {
+  await testIf(hasText('/'), 'the home page ships no llms text', 'the home page has its markdown too', async () => {
     const r = await probe('/', { accept: 'text/markdown' });
     expect(r.status === 200, `status ${r.status}`);
     expect(header(r, 'content-type').startsWith('text/markdown'), header(r, 'content-type'));
   });
 
-  await test('the markdown representation negotiates locale too', async () => {
-    const r = await probe('/privacy', { accept: 'text/markdown', cookie: 'preferred_locale=en' });
-    expect(header(r, 'content-type').startsWith('text/markdown'), header(r, 'content-type'));
-    expect(header(r, 'content-language') === 'en', `Content-Language ${header(r, 'content-language')}`);
+  await testIf(WITH_TEXT.length > 0, 'no page beside the home page ships an llms text', 'the markdown representation negotiates locale too', async () => {
+    for (const route of WITH_TEXT) {
+      const r = await probe(route, { accept: 'text/markdown', cookie: `preferred_locale=${OTHER}` });
+      expect(header(r, 'content-type').startsWith('text/markdown'), `${route}: ${header(r, 'content-type')}`);
+      expect(header(r, 'content-language') === OTHER, `${route}: Content-Language ${header(r, 'content-language')}`);
+    }
   });
 
   await test('Accept: text/html keeps the page HTML', async () => {
-    const r = await probe('/privacy', { accept: 'text/html' });
+    const r = await probe(WITH_TEXT[0] ?? SUBPAGE, { accept: 'text/html' });
     expect(header(r, 'content-type').startsWith('text/html'), header(r, 'content-type'));
   });
 
   await test('Accept: */* means no preference — HTML stays primary', async () => {
-    const r = await probe('/privacy', { accept: '*/*' });
+    const r = await probe(WITH_TEXT[0] ?? SUBPAGE, { accept: '*/*' });
     expect(header(r, 'content-type').startsWith('text/html'), header(r, 'content-type'));
   });
 
-  await test('a route without llms/ falls through to HTML instead of 406', async () => {
-    const r = await probe('/blog', { accept: 'text/markdown' });
-    expect(r.status === 200, `status ${r.status}`);
-    expect(header(r, 'content-type').startsWith('text/html'), header(r, 'content-type'));
+  await testIf(WITHOUT_TEXT.length > 0, 'every page ships an llms text', 'a route without llms/ falls through to HTML instead of 406', async () => {
+    for (const route of WITHOUT_TEXT) {
+      const r = await probe(route, { accept: 'text/markdown' });
+      expect(r.status === 200, `${route}: status ${r.status}`);
+      expect(header(r, 'content-type').startsWith('text/html'), `${route}: ${header(r, 'content-type')}`);
+    }
   });
 
   section('5. The document — variant chain');
 
   await test('a real route resolves its variant', async () => {
-    const r = await probe('/blog');
+    const r = await probe(SUBPAGE);
     expect(r.status === 200, `status ${r.status}`);
-    expect(langOf(r) === 'tr', `the document is in ${langOf(r)}`);
+    expect(langOf(r) === DEFAULT, `the document is in ${langOf(r)}`);
   });
 
   await test('a trailing slash is the same page', async () => {
-    const r = await probe('/blog/');
-    expect(r.status === 200, `status ${r.status}`);
-    expect(/<title>Blog/.test(r.body), 'did not serve the Blog document');
+    for (const page of SUBPAGES) {
+      const plain = await probe(page);
+      const r = await probe(`${page}/`);
+      expect(r.status === 200, `${page}/: status ${r.status}`);
+      expect(sha(r.body) === sha(plain.body), `${page}/: not the document of ${page}`);
+    }
   });
 
-  await test('the full matrix resolves: g100 + en on a subpage', async () => {
-    const r = await probe('/privacy', { cookie: 'preferred_theme=g100; preferred_locale=en' });
-    expect(themeOf(r) === 'g100', `the theme is lost: the document is in the ${themeOf(r)} theme`);
-    expect(langOf(r) === 'en', `the locale is lost: the document is in ${langOf(r)}`);
-    expect(header(r, 'content-language') === 'en', `Content-Language ${header(r, 'content-language')}`);
+  await test('the full matrix resolves: the other theme and the other language on every subpage', async () => {
+    for (const page of SUBPAGES) {
+      const r = await probe(page, { cookie: `preferred_theme=${DARK}; preferred_locale=${OTHER}` });
+      expect(themeOf(r) === DARK, `${page}: the theme is lost: the document is in the ${themeOf(r)} theme`);
+      expect(langOf(r) === OTHER, `${page}: the locale is lost: the document is in ${langOf(r)}`);
+      expect(header(r, 'content-language') === OTHER, `${page}: Content-Language ${header(r, 'content-language')}`);
+    }
   });
 
   section('6. Not found — a 404 for everyone, the app\'s not-found document for a person');
 
   await test('an unknown route is a 404 with the not-found document, never stored', async () => {
-    const r = await probe('/tamamen-olmayan-bir-sayfa');
+    const r = await probe(NOWHERE);
     expect(r.status === 404, `status ${r.status}`);
     expect(header(r, 'content-type').startsWith('text/html'), header(r, 'content-type'));
     expect(header(r, 'cache-control') === 'no-store', `Cache-Control ${header(r, 'cache-control')}`);
@@ -526,48 +598,48 @@ async function run() {
   });
 
   await test('the not-found document is a page of the site: it stands inside the layout', async () => {
-    const r = await probe('/tamamen-olmayan-bir-sayfa');
+    const r = await probe(NOWHERE);
     expect(/<header\b/.test(r.body), 'no header');
     expect(r.body.includes('id="main-content"'), 'no content region');
     expect(/<footer\b/.test(r.body), 'no footer');
   });
 
   await test('the not-found document names no address of its own', async () => {
-    const r = await probe('/tamamen-olmayan-bir-sayfa');
+    const r = await probe(NOWHERE);
     const head = r.body.replace(/\s+/g, ' ');
     expect(!/rel="canonical"/.test(head), 'a canonical link');
     expect(!/hreflang=/.test(head), 'an hreflang link');
     expect(!/property="og:url"/.test(head), 'an og:url');
   });
 
-  await test('the not-found document is Turkish and white by default, and says so', async () => {
-    const r = await probe('/tamamen-olmayan-bir-sayfa');
-    expect(langOf(r) === 'tr', `the document is in ${langOf(r)}`);
-    expect(themeOf(r) === 'white', `the document is in the ${themeOf(r)} theme`);
-    expect(header(r, 'content-language') === 'tr', `Content-Language ${header(r, 'content-language')}`);
+  await test(`the not-found document is in ${DEFAULT} and ${LIGHT} by default, and says so`, async () => {
+    const r = await probe(NOWHERE);
+    expect(langOf(r) === DEFAULT, `the document is in ${langOf(r)}`);
+    expect(themeOf(r) === LIGHT, `the document is in the ${themeOf(r)} theme`);
+    expect(header(r, 'content-language') === DEFAULT, `Content-Language ${header(r, 'content-language')}`);
   });
 
   await test('the not-found document follows the locale cookie, header and document alike', async () => {
-    const r = await probe('/tamamen-olmayan-bir-sayfa', { cookie: 'preferred_locale=en' });
+    const r = await probe(NOWHERE, { cookie: `preferred_locale=${OTHER}` });
     expect(r.status === 404, `status ${r.status}`);
-    expect(langOf(r) === 'en', `the document is in ${langOf(r)}`);
-    expect(header(r, 'content-language') === 'en', `Content-Language ${header(r, 'content-language')}`);
+    expect(langOf(r) === OTHER, `the document is in ${langOf(r)}`);
+    expect(header(r, 'content-language') === OTHER, `Content-Language ${header(r, 'content-language')}`);
   });
 
   await test('?locale= reaches the not-found document', async () => {
-    const r = await probe('/tamamen-olmayan-bir-sayfa?locale=en');
-    expect(langOf(r) === 'en', `the document is in ${langOf(r)}`);
-    expect(header(r, 'content-language') === 'en', `Content-Language ${header(r, 'content-language')}`);
+    const r = await probe(`${NOWHERE}?locale=${OTHER}`);
+    expect(langOf(r) === OTHER, `the document is in ${langOf(r)}`);
+    expect(header(r, 'content-language') === OTHER, `Content-Language ${header(r, 'content-language')}`);
   });
 
   await test('the not-found document follows the theme cookie', async () => {
-    const r = await probe('/tamamen-olmayan-bir-sayfa', { cookie: 'preferred_theme=g100; preferred_locale=en' });
-    expect(themeOf(r) === 'g100', `the theme is lost: the document is in the ${themeOf(r)} theme`);
-    expect(langOf(r) === 'en', `the locale is lost: the document is in ${langOf(r)}`);
+    const r = await probe(NOWHERE, { cookie: `preferred_theme=${DARK}; preferred_locale=${OTHER}` });
+    expect(themeOf(r) === DARK, `the theme is lost: the document is in the ${themeOf(r)} theme`);
+    expect(langOf(r) === OTHER, `the locale is lost: the document is in ${langOf(r)}`);
   });
 
-  await test('an unknown post, a nested path and a trailing slash are 404s as well', async () => {
-    for (const asked of ['/blog/olmayan-yazi', '/a/b/c', '/tamamen-olmayan-bir-sayfa/']) {
+  await test('a miss beneath a page, a nested path and a trailing slash are 404s as well', async () => {
+    for (const asked of [...SUBPAGES.map((page) => `${page}${NOWHERE}`), '/a/b/c', `${NOWHERE}/`]) {
       const r = await probe(asked);
       expect(r.status === 404, `${asked}: status ${r.status}`);
       expect(r.body.includes('error-page-section'), `${asked}: not the not-found document`);
@@ -575,20 +647,20 @@ async function run() {
   });
 
   await test('a client that asks for markdown gets the plain 404', async () => {
-    const r = await probe('/tamamen-olmayan-bir-sayfa', { accept: 'text/markdown' });
+    const r = await probe(NOWHERE, { accept: 'text/markdown' });
     expect(r.status === 404, `status ${r.status}`);
     expect(header(r, 'content-type').startsWith('text/plain'), header(r, 'content-type'));
   });
 
   await test('the address the not-found document was rendered from is a 404 itself', async () => {
-    const r = await probe('/not-found');
+    const r = await probe(PRERENDER.not_found_route);
     expect(r.status === 404, `status ${r.status}`);
     expect(r.body.includes('error-page-section'), 'not the not-found document');
   });
 
   await test('no miss carries the home document', async () => {
     const home = await probe('/');
-    for (const asked of ['/tamamen-olmayan-bir-sayfa', '/blog/olmayan-yazi', '/no-such.html', '/no-such-image.png', '/.env']) {
+    for (const asked of [NOWHERE, `${SUBPAGE}${NOWHERE}`, '/no-such.html', '/no-such-image.png', '/.env']) {
       const r = await probe(asked);
       expect(sha(r.body) !== sha(home.body), `${asked}: the home document`);
     }
@@ -693,11 +765,12 @@ if (EXTERNAL) {
   await startServer();
 }
 
+log(`languages ${SITE.locales.join(', ')}, themes ${LIGHT} and ${DARK}, ${ROUTES.length} pages, ${WITH_TEXT.length} of them beside the home page with an llms text. The page of the single examples: ${SUBPAGE}`);
 try {
   await run();
 } finally {
   stopServer();
 }
 
-console.log(`\n[test-worker] ${pass} passed, ${fail} failed`);
+console.log(`\n[test-worker] ${pass} passed, ${fail} failed${untried === 0 ? '' : `, ${untried} not tried`}`);
 process.exit(fail === 0 ? 0 : 1);
