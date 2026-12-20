@@ -41,9 +41,36 @@
  */
 
 /**
- * A component rule: turns a component's props into agentic Markdown text.
- * `node` is the raw mdast JSX node; `context` carries the transform's
- * imports / exports / resolve for data rules (import-following, exported
- * literals). Both are optional.
- * @typedef {(props: MdxProps, node?: object, context?: object) => string} RuleFn
+ * The raw mdast JSX node of a component.
+ * @typedef {object} RuleNode
+ * @property {string} type
+ * @property {string} name        The tag as it is written in the MDX.
+ * @property {Array<object>} attributes
+ * @property {Array<object>} children
+ */
+
+/**
+ * What a rule can read beside the props: the page, the language and the site
+ * the text is written for, and the data the MDX imports or exports.
+ * @typedef {object} RuleContext
+ * @property {string|null} sourceDir             Source MDX directory (for relative imports).
+ * @property {string|null} sourcePath            Absolute path of the source MDX file.
+ * @property {string|null} locale                The locale the text is written in.
+ * @property {string|null} route                 The route of the page, or null for a source that is no page.
+ * @property {string|null} origin                The address the site is served at, with no slash at its end, or null for a source that is no page.
+ * @property {Map<string,string>} imports        Imported identifier → import path.
+ * @property {Map<string,unknown>} exports        `export const` name → literal value.
+ * @property {(id: string) => string|null} resolve  Imported identifier → transformed Markdown, or null.
+ * @property {(id: string) => string|null} dispatch  Identifier → its registered rule's Markdown, or null.
+ */
+
+/**
+ * A component rule: turns a component into agentic Markdown text. A rule takes
+ * of the three what it needs.
+ * @typedef {(props: MdxProps, node: RuleNode, context: RuleContext) => string} RuleFn
+ */
+
+/**
+ * Component tag → rule.
+ * @typedef {Record<string, RuleFn>} Rules
  */

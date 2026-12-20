@@ -51,11 +51,9 @@ export async function run(argv) {
        * @param {string} input
        * @param {string} output
        * @param {{ header: boolean }} opts
-       * @returns {void}
+       * @returns {Promise<void>}
        */
-      (input, output, opts) => {
-        generate(input, output, opts);
-      },
+      (input, output, opts) => generate(input, output, opts),
     );
 
   await program.parseAsync(argv);

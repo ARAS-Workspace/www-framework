@@ -257,6 +257,14 @@ function globTest(pattern) {
   return new RegExp(`^${source}$`);
 }
 
+/**
+ * Whether a file of the site's own area names a type of the tools, the way
+ * src/local/llms/rules.ts does. The line is an `import type`: the build holds
+ * nothing of it, so no code of the tools comes into the application with it.
+ */
+const namesToolType = (importer, line, target) =>
+  importer.startsWith(LOCAL) && /^\s*import\s+type\s/.test(line) && target.startsWith('tools/') && existsSync(path.join(ROOT, target));
+
 /** Every project path a file takes: { importer, specifier, file } or { importer, specifier, glob }. */
 const TAKES = [];
 /** Every file a glob takes today: { importer, specifier, file }, judged as a path written out. */
@@ -272,6 +280,7 @@ for (const importer of FILES) {
     for (const match of text.matchAll(pattern)) {
       const followed = follow(importer, match[1]);
       if (followed === null) continue;
+      if (namesToolType(importer, match[0], followed.target)) continue;
       if (followed.file === null) LOST.push(`${importer} takes ${match[1]}, which is no file under src/`);
       else TAKES.push({ importer, specifier: match[1], file: followed.file });
     }

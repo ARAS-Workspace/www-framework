@@ -59,16 +59,17 @@ const IMPORT_RE = /import\s+([A-Za-z_$][\w$]*)\s+from\s+['"]([^'"]+)['"]/g;
 /** How deep import-following may recurse (circular-import backstop). */
 const MAX_DEPTH = 6;
 
+/** @typedef {import('./types.js').RuleContext} RuleContext */
+
 /**
- * @typedef {object} RuleContext
- * @property {string|null} sourceDir             Source MDX directory (for relative imports).
- * @property {string|null} sourcePath            Absolute path of the source MDX file.
- * @property {string|null} locale                The locale the text is written in.
- * @property {string|null} route                 The route of the page, or null for a source that is no page.
- * @property {Map<string,string>} imports        Imported identifier → import path.
- * @property {Map<string,unknown>} exports        `export const` name → literal value.
- * @property {(id: string) => string|null} resolve  Imported identifier → transformed Markdown, or null.
- * @property {(id: string) => string|null} dispatch  Identifier → its registered rule's Markdown, or null.
+ * @typedef {object} TransformOptions
+ * @property {(tag: string) => void} [onUnknown]  Told of each tag that has no rule.
+ * @property {string} [sourcePath]
+ * @property {string} [locale]
+ * @property {string} [route]
+ * @property {string} [origin]
+ * @property {import('./types.js').Rules} [rules]  The rules of the site's own components.
+ * @property {number} [depth]
  */
 
 /**
@@ -143,11 +144,11 @@ function attributesToProps(attributes = []) {
  * Turn one JSX node into Markdown via its rule, or a visible fallback directive.
  * @param {object} node
  * @param {RuleContext} context
- * @param {(tag: string) => void} [onUnknown]
+ * @param {TransformOptions} options
  * @returns {string}
  */
-function renderComponent(node, context, onUnknown) {
-  const rule = getRule(node.name);
+function renderComponent(node, context, { rules, onUnknown }) {
+  const rule = getRule(node.name, rules);
   const props = attributesToProps(node.attributes);
   if (rule) return rule(props, node, context);
   if (onUnknown) onUnknown(node.name);
@@ -159,7 +160,7 @@ function renderComponent(node, context, onUnknown) {
  * each JSX component for its rule's Markdown. Rules get a context that can
  * resolve imported components (import-following) and read exported literals.
  *
- * @param {{ onUnknown?: (tag: string) => void, sourcePath?: string, locale?: string, route?: string, imports?: Map<string,string>, depth?: number }} [options]
+ * @param {TransformOptions & { imports?: Map<string,string> }} [options]
  */
 function agenticRules(options = {}) {
   const sourceDir = options.sourcePath ? path.dirname(path.resolve(options.sourcePath)) : null;
@@ -174,6 +175,7 @@ function agenticRules(options = {}) {
     sourcePath: options.sourcePath ? path.resolve(options.sourcePath) : null,
     locale: options.locale ?? null,
     route: options.route ?? null,
+    origin: options.origin ?? null,
     imports,
     exports: exportsMap,
     resolve(id) {
@@ -182,10 +184,8 @@ function agenticRules(options = {}) {
       const abs = path.resolve(sourceDir, rel);
       if (!existsSync(abs)) return null;
       return transformMdx(readFileSync(abs, 'utf8'), {
-        onUnknown: options.onUnknown,
+        ...options,
         sourcePath: abs,
-        locale: options.locale,
-        route: options.route,
         depth: depth + 1,
       }).trim();
     },
@@ -193,7 +193,7 @@ function agenticRules(options = {}) {
     // <Identifier /> tag. Lets container rules (ContentTabs) hand non-MDX tab
     // content — plain React components — to the registry instead of losing it.
     dispatch(id) {
-      const rule = getRule(id);
+      const rule = getRule(id, options.rules);
       if (!rule) return null;
       return rule({}, { type: 'mdxJsxFlowElement', name: id, attributes: [], children: [] }, context);
     },
@@ -218,7 +218,7 @@ function agenticRules(options = {}) {
           parent.children.splice(index, 1, ...node.children);
           return index; // revisit from the first spliced child
         }
-        const value = renderComponent(node, context, options.onUnknown);
+        const value = renderComponent(node, context, options);
         if (value === '') {
           parent.children.splice(index, 1); // decorative — leave no residue
           // Removing an inline node strands the space that followed it (it
@@ -241,7 +241,7 @@ function agenticRules(options = {}) {
  * Transform MDX source into agentic Markdown text.
  *
  * @param {string} source
- * @param {{ onUnknown?: (tag: string) => void, sourcePath?: string, locale?: string, route?: string, depth?: number }} [options]
+ * @param {TransformOptions} [options]
  * @returns {string}
  */
 export function transformMdx(source, options = {}) {

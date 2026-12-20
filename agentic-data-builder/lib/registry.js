@@ -32,17 +32,19 @@ import { rule as Link } from './rules/Link.js';
 import { rule as Button } from './rules/Button.js';
 import { rule as CarbonIcons } from './rules/CarbonIcons.js';
 import { rule as AIChatAssistant } from './rules/AIChatAssistant.js';
+import { rule as DinoGame } from './rules/DinoGame.js';
 
 /**
- * Component tag → rule. This is the whole extension surface: to teach the
- * builder about a component, add a rule module and one entry here. The site's
- * own MDX currently reaches only Mermaid and AIChatAssistant; the rest are
- * generic rules kept for MDX that has not been written yet.
- * @type {Record<string, import('./types.js').RuleFn>}
+ * The components every site has: those of the shared modules, Carbon's and the
+ * router's link. To teach the builder about one of them, add a rule module and
+ * one entry here. The rule of a component only one site has stands in that
+ * site (src/local/llms/rules.ts, read by generate.js).
+ * @type {import('./types.js').Rules}
  */
 const REGISTRY = {
   Mermaid,
   AIChatAssistant,
+  DinoGame,
   ContentTabs,
   InlineNotification,
   // A wrapper of Carbon's InlineNotification passes the props contract (kind/title/
@@ -65,11 +67,14 @@ const REGISTRY = {
 };
 
 /**
- * Look up the rule for a JSX tag, or `null` when none is registered.
+ * Look up the rule for a JSX tag, or `null` when none is registered. A rule of
+ * the site's own comes first.
  * @param {string} tag
+ * @param {import('./types.js').Rules} [own]  The rules of the site.
  * @returns {import('./types.js').RuleFn | null}
  */
-export function getRule(tag) {
+export function getRule(tag, own = {}) {
   // Member tags (e.g. `Mermaid.Lazy`) fall back to their base component's rule.
-  return REGISTRY[tag] ?? REGISTRY[tag.split('.')[0]] ?? null;
+  const base = tag.split('.')[0];
+  return own[tag] ?? own[base] ?? REGISTRY[tag] ?? REGISTRY[base] ?? null;
 }

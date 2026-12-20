@@ -44,8 +44,43 @@ import { log, rel } from './formatters.js';
  * @property {string} altLocale  The other locale.
  * @property {string} altUrl     Full URL to the other-locale llms.txt.
  * @property {string} site       The name the site is called by: its host without www.
+ * @property {string} origin     The address the site is served at, with no slash at its end.
  * @property {string} defaultLocale  The site's default locale.
  */
+
+/** Where a site keeps the rules of the components only it has. */
+const SITE_RULES = 'src/local/llms/rules.ts';
+
+/**
+ * The root of the site an input belongs to: the folder that holds its
+ * `src/pages`. Null when the input stands under no such folder.
+ * @param {string} input
+ * @returns {string | null}
+ */
+function siteRoot(input) {
+  const abs = path.resolve(input);
+  const idx = abs.indexOf(`${path.sep}src${path.sep}pages${path.sep}`);
+  return idx === -1 ? null : abs.slice(0, idx);
+}
+
+/**
+ * The rules of the site's own components: what its rules.ts exports as
+ * `rules`, component tag → rule. A site whose MDX draws shared components
+ * alone has no such file. A file that gives no rules stops the run: its
+ * components would be left on the fallback without a word.
+ * @param {string | null} root
+ * @returns {Promise<import('./types.js').Rules>}
+ */
+async function loadSiteRules(root) {
+  if (!root || !existsSync(path.join(root, SITE_RULES))) return {};
+  const { rules } = await import(pathToFileURL(path.join(root, SITE_RULES)).href);
+  const given = rules !== null && typeof rules === 'object' ? Object.entries(rules) : [];
+  if (given.length === 0) throw new Error(`${SITE_RULES}: exports no rules`);
+  for (const [tag, rule] of given) {
+    if (typeof rule !== 'function') throw new Error(`${SITE_RULES}: the rule of ${tag} is not a function`);
+  }
+  return rules;
+}
 
 /**
  * Derive coordinates by matching the input's directory to a route via the www
@@ -55,16 +90,14 @@ import { log, rel } from './formatters.js';
  * the site in the notice, the address and the locales of the alternate link
  * are the site's too, read with the reader its build tools use (lib/site.js).
  *
+ * @param {string | null} wwwRoot
  * @param {string} input
  * @param {string} output
  * @returns {Promise<Coordinates | null>}
  */
-async function resolveCoordinates(input, output) {
-  const abs = path.resolve(input);
-  const idx = abs.indexOf(`${path.sep}src${path.sep}pages${path.sep}`);
-  if (idx === -1) return null; // not under www/src/pages
-  const wwwRoot = abs.slice(0, idx);
-  const inputDir = path.dirname(abs);
+async function resolveCoordinates(wwwRoot, input, output) {
+  if (!wwwRoot) return null; // not under www/src/pages
+  const inputDir = path.dirname(path.resolve(input));
   /** A module of the site's own tools, by its path from the site's root. */
   const fromSite = (/** @type {string} */ file) =>
     import(pathToFileURL(path.join(wwwRoot, file)).href);
@@ -87,11 +120,11 @@ async function resolveCoordinates(input, output) {
   // give stops the run: it does not drop the coordinate line.
   const { readSite, siteHost } = await fromSite('tools/scripts/lib/site.js');
   const site = readSite(wwwRoot);
-  const base = site.url.replace(/\/$/, '');
+  const origin = site.url.replace(/\/$/, '');
   const locale = path.basename(output, '.txt'); // en.txt → en
   const altLocale = site.locales.find((l) => l !== locale) ?? '';
-  const altUrl = `${base}${route === '/' ? '' : route}/llms.txt?locale=${altLocale}`;
-  return { path: route, locale, altLocale, altUrl, site: siteHost(site).name, defaultLocale: site.defaultLocale };
+  const altUrl = `${origin}${route === '/' ? '' : route}/llms.txt?locale=${altLocale}`;
+  return { path: route, locale, altLocale, altUrl, site: siteHost(site).name, origin, defaultLocale: site.defaultLocale };
 }
 
 /**
@@ -135,7 +168,8 @@ export async function generate(input, output, opts) {
   const source = readFileSync(input, 'utf8');
   /** @type {string[]} */
   const unknown = [];
-  const coords = await resolveCoordinates(input, output);
+  const root = siteRoot(input);
+  const coords = await resolveCoordinates(root, input, output);
   // The language of the text is the OUTPUT's (en.txt): the notice template
   // (template.en.md) and the sentences a rule writes of its own follow it.
   const outLocale = path.basename(output, '.txt');
@@ -144,6 +178,8 @@ export async function generate(input, output, opts) {
     sourcePath: input,
     locale: outLocale,
     route: coords?.path,
+    origin: coords?.origin,
+    rules: await loadSiteRules(root),
   });
 
   let out = body;
