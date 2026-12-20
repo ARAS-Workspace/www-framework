@@ -59,25 +59,22 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children, themes, 
     if (initial && validThemes.includes(initial as AppTheme)) return initial as AppTheme;
 
     try {
-      // 1. URL parameter (pre-rendering control)
-      const urlTheme = new URLSearchParams(window.location.search).get('theme');
-      if (urlTheme && validThemes.includes(urlTheme as AppTheme)) {
-        return urlTheme as AppTheme;
-      }
+      // No address names the theme, as in the worker: a shared link does not
+      // bring the sender's colours with it.
 
-      // 2. Cookie (user explicit choice - persistent)
+      // 1. Cookie (user explicit choice - persistent)
       const cookieTheme = document.cookie.match(/preferred_theme=(\w+)/)?.[1];
       if (cookieTheme && validThemes.includes(cookieTheme as AppTheme)) {
         return cookieTheme as AppTheme;
       }
 
-      // 3. HTML data-carbon-theme attribute (server/worker decision)
+      // 2. HTML data-carbon-theme attribute (server/worker decision)
       const htmlTheme = document.documentElement.getAttribute('data-carbon-theme');
       if (htmlTheme && validThemes.includes(htmlTheme as AppTheme)) {
         return htmlTheme as AppTheme;
       }
 
-      // 4. Default
+      // 3. Default
       return themes.light;
     } catch {
       return themes.light;

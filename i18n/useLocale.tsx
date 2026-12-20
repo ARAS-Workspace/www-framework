@@ -32,7 +32,7 @@ export const LocaleProvider: React.FC<LocaleProviderProps> = ({ children, defaul
     if (initial && isLocale(initial)) return initial;
 
     try {
-      // 1. URL parameter (pre-rendering control)
+      // 1. URL parameter (an address may name its language, as in the worker)
       const urlLocale = new URLSearchParams(window.location.search).get('locale');
       if (urlLocale && isLocale(urlLocale)) return urlLocale;
 
