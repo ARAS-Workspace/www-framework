@@ -210,6 +210,10 @@ const sha = (s) => createHash('sha256').update(s).digest('hex');
 const htmlTag = (r) => r.body.match(/<html\b[^>]*>/)?.[0] ?? '';
 const langOf = (r) => htmlTag(r).match(/\slang="([^"]*)"/)?.[1] ?? 'no language';
 const themeOf = (r) => htmlTag(r).match(/\sdata-carbon-theme="([^"]*)"/)?.[1] ?? 'no';
+// The attributes a tag is written with.
+const attributes = (text) => Object.fromEntries([...text.matchAll(/([\w:-]+)="([^"]*)"/g)].map((held) => [held[1], held[2]]));
+// The tags of a kind in a document, each as its attributes.
+const tags = (r, name) => [...r.body.matchAll(new RegExp(`<${name}\\b([^>]*)>`, 'g'))].map((tag) => attributes(tag[1]));
 
 async function test(name, fn) {
   try {
@@ -584,6 +588,49 @@ async function run() {
     }
   });
 
+  // What a document has its page fetch before any script has run: the code of
+  // the page and its style sheets. The not-found document is no page of the
+  // router, so it names only what every document of the site does.
+  const named = (r, rel) => tags(r, 'link').filter((link) => link.rel === rel).map((link) => link.href);
+  const shell = await probe(NOWHERE);
+  const own = (r, rel) => named(r, rel).filter((file) => !named(shell, rel).includes(file));
+
+  await test('each page names the code of its own, and that of its text in each language', async () => {
+    for (const route of ROUTES) {
+      const bodies = new Set();
+      for (const locale of SITE.locales) {
+        const code = own(await probe(`${route}?locale=${locale}`), 'modulepreload');
+        expect(code.length > 0, `${route} in ${locale}: no script beside those of every document`);
+        bodies.add(code.join(' '));
+      }
+      // A page written in MDX has a file for each language it is written in.
+      const written = SITE.locales.filter((locale) => existsSync(path.join(PAGES.get(route), locale === DEFAULT ? 'index.mdx' : `index.${locale}.mdx`)));
+      expect(written.length < 2 || bodies.size === written.length, `${route}: ${bodies.size} set(s) of scripts for a text in ${written.join(', ')}`);
+    }
+  });
+
+  const sheets = assetNames.filter((name) => name.endsWith('.css') && !named(shell, 'stylesheet').includes(`/assets/${name}`));
+  await testIf(sheets.length > 0, 'one style sheet serves every page', 'the pages name the style sheets of their own', async () => {
+    let count = 0;
+    for (const route of ROUTES) count += own(await probe(route), 'stylesheet').length;
+    expect(count > 0, `no page names one, and the build has ${sheets.length}`);
+  });
+
+  await test('every script and style sheet a document names is served as one', async () => {
+    const files = new Map();
+    for (const page of [...ROUTES, NOWHERE]) {
+      for (const locale of SITE.locales) {
+        const r = await probe(`${page}?locale=${locale}`);
+        for (const file of named(r, 'modulepreload')) files.set(file, 'javascript');
+        for (const file of named(r, 'stylesheet')) files.set(file, 'text/css');
+      }
+    }
+    for (const [file, type] of files) {
+      const r = await probe(file);
+      expect(r.status === 200 && header(r, 'content-type').includes(type), `${file}: ${r.status}, ${header(r, 'content-type')}`);
+    }
+  });
+
   section('6. Not found — a 404 for everyone, the app\'s not-found document for a person');
 
   await test('an unknown route is a 404 with the not-found document, never stored', async () => {
@@ -677,8 +724,6 @@ async function run() {
   // application writes the list into a document and the build tools write it
   // into the site map, each from its own reading of the site.
   const LISTED = [SITE.defaultLocale, ...SITE.locales.filter((locale) => locale !== SITE.defaultLocale), 'x-default'].join(', ');
-  // The attributes a tag is written with.
-  const attributes = (text) => Object.fromEntries([...text.matchAll(/([\w:-]+)="([^"]*)"/g)].map((held) => [held[1], held[2]]));
   // The blocks of structured data in a document, null for one that does not read.
   const structuredData = (r) =>
     [...r.body.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)].map((block) => {
@@ -688,8 +733,6 @@ async function run() {
         return null;
       }
     });
-  // The tags of a kind in a document, each as its attributes.
-  const tags = (r, name) => [...r.body.matchAll(new RegExp(`<${name}\\b([^>]*)>`, 'g'))].map((tag) => attributes(tag[1]));
 
   await test('each page names its own address in each language, and the worker serves that language there', async () => {
     for (const route of ROUTES) {
