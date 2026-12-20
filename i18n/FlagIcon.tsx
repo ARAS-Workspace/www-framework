@@ -31,5 +31,3 @@ export const FlagIcon: React.FC<FlagIconProps> = ({ locale, size = 20, className
     />
   );
 };
-
-export default FlagIcon;

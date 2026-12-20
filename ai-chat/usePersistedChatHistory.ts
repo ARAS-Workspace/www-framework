@@ -50,7 +50,7 @@ interface StorageNames {
  * "undefined-history-items" without a word.
  */
 function storageNames(storageKey: string): StorageNames {
-  if (typeof storageKey !== 'string' || storageKey.length === 0) {
+  if (!storageKey) {
     throw new Error(
       'AIChatAssistant: storageKey is empty. The page that draws the chat names its stored history.'
     );
