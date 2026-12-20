@@ -84,7 +84,14 @@ export function readSite(root) {
   const unlistedRoutes = site.unlistedRoutes ?? [];
   if (!Array.isArray(unlistedRoutes) || !unlistedRoutes.every((route) => text(route) && route.startsWith('/'))) problems.push('unlistedRoutes is not a list of routes');
   if (problems.length > 0) throw new Error(`${SITE_FILE}: ${problems.join(', ')}`);
-  return { ...site, unlistedRoutes, locales: [site.defaultLocale, ...languages.filter((name) => name !== site.defaultLocale)] };
+  return {
+    url: site.url,
+    locales: [site.defaultLocale, ...languages.filter((name) => name !== site.defaultLocale)],
+    defaultLocale: site.defaultLocale,
+    themes: site.themes,
+    timeZone: site.timeZone,
+    unlistedRoutes,
+  };
 }
 
 /**

@@ -361,7 +361,7 @@ function keysOf(where, whole, node) {
 // The languages are the keys of the language module's file. What a language
 // says of itself there is held to what a lang file is held to: the same keys
 // under every language, and a text behind each.
-let named = null;
+let named;
 try {
   named = JSON.parse(read(LANGUAGES_FROM));
 } catch {
@@ -455,9 +455,11 @@ let known = [];
 const unreadable = [];
 try {
   known = JSON.parse(readFileSync(path.join(HERE, 'not-yet.json'), 'utf8'));
-  if (!Array.isArray(known)) throw new Error('it is not a list');
 } catch (error) {
   unreadable.push(`${LIST} cannot be read: ${error.message}`);
+}
+if (!Array.isArray(known)) {
+  unreadable.push(`${LIST} cannot be read: it is not a list`);
   known = [];
 }
 for (const [at, entry] of known.entries()) {

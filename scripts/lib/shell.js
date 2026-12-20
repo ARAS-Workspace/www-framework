@@ -30,10 +30,12 @@ const escaped = (/** @type {string} */ text) => text.replace(/&/g, '&amp;').repl
  */
 export function readShellValues(root) {
   const manifest = JSON.parse(readFileSync(path.join(root, MANIFEST_FILE), 'utf8'));
-  for (const name of ['short_name', 'theme_color']) {
-    if (typeof manifest[name] !== 'string' || manifest[name].length === 0) throw new Error(`${MANIFEST_FILE}: ${name} is not a text`);
-  }
-  return { SITE_LOCALE: readSite(root).defaultLocale, SITE_NAME: manifest.short_name, SITE_COLOR: manifest.theme_color };
+  const text = (/** @type {string} */ name) => {
+    const value = manifest[name];
+    if (typeof value !== 'string' || value.length === 0) throw new Error(`${MANIFEST_FILE}: ${name} is not a text`);
+    return value;
+  };
+  return { SITE_LOCALE: readSite(root).defaultLocale, SITE_NAME: text('short_name'), SITE_COLOR: text('theme_color') };
 }
 
 /**

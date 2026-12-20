@@ -208,7 +208,10 @@ export async function takenOver(page, address, { answers = 200 } = {}) {
   const held = await page.evaluate((boundary) => {
     const walker = document.createTreeWalker(document, NodeFilter.SHOW_COMMENT);
     let count = 0;
-    while (walker.nextNode()) if (new RegExp(boundary).test(/** @type {Comment} */ (walker.currentNode).data)) count += 1;
+    while (walker.nextNode()) {
+      const comment = /** @type {Comment} */ (walker.currentNode);
+      if (new RegExp(boundary).test(comment.data)) count += 1;
+    }
     return count;
   }, BOUNDARY.source);
 

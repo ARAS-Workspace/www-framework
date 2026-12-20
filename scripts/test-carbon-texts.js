@@ -61,6 +61,7 @@ const { version } = JSON.parse(readFileSync(path.join(ROOT, PACKAGE, 'package.js
 const exported = Object.values(await import(pathToFileURL(path.join(ROOT, PACK)).href));
 // How many of the keys asked for an exported value holds a text for.
 const held = (value) => (value && typeof value === 'object' ? keys.filter((key) => typeof value[key] === 'string').length : 0);
+/** @type {Record<string, string> | null} */
 const pack = exported.reduce((best, value) => (held(value) > held(best) ? value : best), null);
 if (!pack) die(`${PACK} exports no object that holds a text of the chat: the package keeps its texts elsewhere now`);
 
