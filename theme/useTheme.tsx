@@ -94,7 +94,9 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children, themes, 
     setTheme(newTheme);
 
     try {
-      document.cookie = `preferred_theme=${newTheme}; path=/; max-age=31536000; SameSite=Lax`;
+      const maxAge = 60 * 60 * 24 * 365;
+      const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+      document.cookie = `preferred_theme=${newTheme}; Path=/; Max-Age=${maxAge}; SameSite=Lax${secure}`;
       document.documentElement.setAttribute('data-carbon-theme', newTheme);
     } catch {
       // Silent fail
