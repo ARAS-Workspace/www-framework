@@ -1,0 +1,88 @@
+# www-framework
+
+For English: [README.md](README.md)
+
+Web sitelerimizin ortak temeli: bileşenler, araçlar ve üzerine kuruldukları
+paketler. Yalnızca bu siteler için yapıldı, genel amaçlı bir framework değildir.
+
+## Dallar
+
+Her ortak parça ayrı bir daldır ve site onu submodule olarak taşır.
+
+| Dal      | İçindekiler                                                            | Sitedeki yeri |
+|----------|------------------------------------------------------------------------|---------------|
+| `shared` | Bileşenler, metinleri ve stilleri, dil ve tema modülleri               | `src/shared`  |
+| `tools`  | Derleme betikleri, prerender, testler                                  | `tools`       |
+| `base`   | Ortak paketlerin listesi, Vite ve TypeScript ayarları, giriş dosyaları | `base`        |
+
+Site her dalın bir commit'ini adıyla gösterir ve kendi testleri o üçüyle koşar.
+`main` dalında site yoktur. Orada yalnızca `framework.sh`, `.gitmodules` ve bu
+metin durur.
+
+## framework.sh
+
+Her sitenin kökünde durur ve üç dalı getirir.
+
+| Komut                   | Yaptığı iş                                                                           |
+|-------------------------|--------------------------------------------------------------------------------------|
+| `./framework.sh`        | Sitenin gösterdiği commit'leri getirir. Klondan sonra boş gelen üç klasörü doldurur. |
+| `./framework.sh update` | Her dalın en yeni commit'ini getirir ve paketleri yeniden kurar.                     |
+
+Betik her koştuğunda şunları da yapar:
+
+- Her klasörü kendi dalına oturtur. Orada attığınız commit o dala girer.
+- Klonu, `git pull` ortak parçaları da getirecek biçimde ayarlar.
+- Gösterdiği ortak commit'ler GitHub'da yokken sitenin itilmesini engeller.
+
+Betik sitede commit atmaz. İtilmemiş commit'leriniz korunur. Commit'lenmemiş bir
+değişikliğin üzerine yazacaksa durur.
+
+### Klondan Sonra
+
+```bash
+./framework.sh
+```
+
+```bash
+npm ci
+```
+
+### Ortak Bir Parçayı Değiştirmek
+
+1. Değişikliği kendi klasöründe yapın, orada commit'leyin ve kendi dalına itin.
+2. Her sitede yenisini alın, testleri çalıştırın ve commit'leyin.
+
+   ```bash
+   ./framework.sh update
+   ```
+
+### Yeni Bir Site
+
+1. Üç dalı sitenin kökünde ekleyin.
+
+   ```bash
+   git submodule add -b shared https://github.com/ARAS-Workspace/www-framework.git src/shared
+   ```
+
+   ```bash
+   git submodule add -b tools https://github.com/ARAS-Workspace/www-framework.git tools
+   ```
+
+   ```bash
+   git submodule add -b base https://github.com/ARAS-Workspace/www-framework.git base
+   ```
+
+2. `framework.sh` ve `.gitmodules` dosyalarını bu daldan sitenin köküne
+   kopyalayın ve `./framework.sh` komutunu çalıştırın.
+3. Sitenin kökündeki dosyaları `base` klasörüne bağlayın.
+
+   | Dosya            | Aldığı                                                                   |
+   |------------------|--------------------------------------------------------------------------|
+   | `package.json`   | `workspaces` içinde `base`. Yalnızca sitenin kendi paketlerini listeler. |
+   | `tsconfig.json`  | `extends` içinde `./base/tsconfig.json`                                  |
+   | `vite.config.ts` | `mergeConfig` ile `./base/vite.config.ts`                                |
+   | `index.html`     | Betik olarak `./base/entry/main.tsx`                                     |
+
+## Lisans
+
+AGPL-3.0-or-later. Tam metin [LICENSE](LICENSE) dosyasındadır.

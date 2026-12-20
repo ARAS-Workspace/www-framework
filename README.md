@@ -1,0 +1,91 @@
+# www-framework
+
+Türkçe için: [README-TR.md](README-TR.md)
+
+The shared foundation of our websites: the components, the tools and the
+packages they are built on. It is made for these sites only and is not a
+general-purpose framework.
+
+## Branches
+
+Each shared part is a branch of its own, and a site carries it as a submodule.
+
+| Branch   | What it holds                                                                       | Its place in a site |
+|----------|-------------------------------------------------------------------------------------|---------------------|
+| `shared` | Components, their texts and styles, the language and theme modules                  | `src/shared`        |
+| `tools`  | Build scripts, the prerender, the tests                                             | `tools`             |
+| `base`   | The list of shared packages, the Vite and TypeScript configuration, the entry files | `base`              |
+
+A site names one commit of each branch, and its own tests run on those three.
+The `main` branch holds no site: only `framework.sh`, `.gitmodules` and this
+text.
+
+## framework.sh
+
+It stands in the root of every site and brings the three branches.
+
+| Command                 | What it does                                                                               |
+|-------------------------|--------------------------------------------------------------------------------------------|
+| `./framework.sh`        | Brings the commits the site names. It fills the three folders, which a clone leaves empty. |
+| `./framework.sh update` | Brings the newest commit of each branch and installs the packages again.                   |
+
+Each run also does the following:
+
+- It puts each folder on its branch, so a commit made there goes onto that
+  branch.
+- It sets the clone so that `git pull` brings the shared parts along.
+- It sets the clone so that a site cannot be pushed while GitHub does not have
+  the shared commits it names.
+
+The script makes no commit in the site. Commits that were not pushed are kept,
+and it stops where it would write over a change that is not committed.
+
+### After a Clone
+
+```bash
+./framework.sh
+```
+
+```bash
+npm ci
+```
+
+### Changing a Shared Part
+
+1. Make the change in its folder, commit it there and push it to its branch.
+2. In each site, bring it, run the tests and commit.
+
+   ```bash
+   ./framework.sh update
+   ```
+
+### A New Site
+
+1. Add the three branches in the root of the site.
+
+   ```bash
+   git submodule add -b shared https://github.com/ARAS-Workspace/www-framework.git src/shared
+   ```
+
+   ```bash
+   git submodule add -b tools https://github.com/ARAS-Workspace/www-framework.git tools
+   ```
+
+   ```bash
+   git submodule add -b base https://github.com/ARAS-Workspace/www-framework.git base
+   ```
+
+2. Copy `framework.sh` and `.gitmodules` from this branch into the root of the
+   site, and run `./framework.sh`.
+3. Tie the files in the root of the site to `base`.
+
+   | File             | What it takes                                                      |
+   |------------------|--------------------------------------------------------------------|
+   | `package.json`   | `base` in its `workspaces`. It lists only the site's own packages. |
+   | `tsconfig.json`  | `./base/tsconfig.json` in its `extends`                            |
+   | `vite.config.ts` | `./base/vite.config.ts` through `mergeConfig`                      |
+   | `index.html`     | `./base/entry/main.tsx` as its script                              |
+
+## Licence
+
+AGPL-3.0-or-later. The full text is in [LICENSE](LICENSE).
