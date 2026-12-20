@@ -29,7 +29,8 @@
  *
  * A last section holds what a search engine is told: the address a document
  * names for itself, the site map and what the worker serves at that address
- * agree, and both list the languages in one order, the default one first.
+ * agree, and both list the languages in one order, the default one first. The
+ * site map gives a page the date the page gives itself.
  *
  * The suite knows no site. Its pages, its languages and its two themes are
  * read from where the build reads them, and the examples the tests ask for
@@ -678,6 +679,15 @@ async function run() {
   const LISTED = [SITE.defaultLocale, ...SITE.locales.filter((locale) => locale !== SITE.defaultLocale), 'x-default'].join(', ');
   // The attributes a tag is written with.
   const attributes = (text) => Object.fromEntries([...text.matchAll(/([\w:-]+)="([^"]*)"/g)].map((held) => [held[1], held[2]]));
+  // The blocks of structured data in a document, null for one that does not read.
+  const structuredData = (r) =>
+    [...r.body.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)].map((block) => {
+      try {
+        return JSON.parse(block[1]);
+      } catch {
+        return null;
+      }
+    });
   // The tags of a kind in a document, each as its attributes.
   const tags = (r, name) => [...r.body.matchAll(new RegExp(`<${name}\\b([^>]*)>`, 'g'))].map((tag) => attributes(tag[1]));
 
@@ -731,6 +741,32 @@ async function run() {
     }
   });
 
+  await test('the site map dates a page as the page dates itself, and no other page', async () => {
+    const map = await probe('/sitemap.xml');
+    const entries = [...map.body.matchAll(/<url>([\s\S]*?)<\/url>/g)].map((entry) => entry[1]);
+    for (const route of ROUTES.filter((listed) => !SITE.unlistedRoutes.includes(listed))) {
+      const page = await probe(route);
+      const said = structuredData(page).map((data) => data?.dateModified).find(Boolean) ?? 'no date';
+      const entry = entries.find((text) => text.includes(`<loc>${addressOf(route, SITE.defaultLocale)}</loc>`));
+      const listed = entry?.match(/<lastmod>([^<]*)<\/lastmod>/)?.[1] ?? 'no date';
+      expect(listed === said, `${route}: the site map says ${listed}, the page ${said}`);
+    }
+  });
+
+  // A page that others say they are part of (isPartOf) is a list of them, as
+  // the blog is of its posts: it changes when one of them does.
+  const nodes = [];
+  for (const route of ROUTES) nodes.push(...structuredData(await probe(route)).filter((node) => node !== null));
+  const partsOf = (list) => nodes.filter((node) => node.isPartOf?.['@id'] === list['@id'] && node.dateModified);
+  const lists = nodes.filter((node) => partsOf(node).length > 0);
+
+  await testIf(lists.length > 0, 'no page lists others', 'a page that lists others carries the date of the newest', async () => {
+    for (const list of lists) {
+      const newest = Math.max(...partsOf(list).map((part) => Date.parse(part.dateModified)));
+      expect(Date.parse(list.dateModified) === newest, `${list['@id']}: ${list.dateModified ?? 'no date'}, its newest part is of ${new Date(newest).toISOString()}`);
+    }
+  });
+
   await test('robots.txt names the site map at the address of the site', async () => {
     const r = await probe('/robots.txt');
     expect(r.body.split('\n').includes(`Sitemap: ${ORIGIN}/sitemap.xml`), `no line says Sitemap: ${ORIGIN}/sitemap.xml`);
@@ -739,14 +775,7 @@ async function run() {
   await test('the structured data a page carries reads as JSON, and the site carries some', async () => {
     let blocks = 0;
     for (const route of ROUTES) {
-      const r = await probe(route);
-      for (const block of r.body.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)) {
-        let data = null;
-        try {
-          data = JSON.parse(block[1]);
-        } catch {
-          // said below
-        }
+      for (const data of structuredData(await probe(route))) {
         expect(data !== null && typeof data === 'object' && '@context' in data && '@type' in data, `${route}: a block that is not structured data`);
         blocks += 1;
       }

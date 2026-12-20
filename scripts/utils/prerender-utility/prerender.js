@@ -44,6 +44,14 @@ const MANIFEST_DIR = join(DIST_DIR, '.vite');
  * @property {string[]} unlisted_routes
  */
 
+/**
+ * @typedef {Object} RenderedDocument
+ * @property {string} route
+ * @property {string} outputPath
+ * @property {string} html
+ * @property {string | undefined} changed  When the page last changed, as its own structured data says it.
+ */
+
 const log = {
   info: (/** @type {string} */ msg) => console.log(`[INFO] ${msg}`),
   error: (/** @type {string} */ msg) => console.error(`[ERROR] ${msg}`),
@@ -181,7 +189,7 @@ const SHELL = {
  * @param {string} locale
  * @param {string} theme
  * @param {Config} config
- * @returns {Promise<{ outputPath: string, html: string } | null>} null when the render failed
+ * @returns {Promise<RenderedDocument | null>} null when the render failed
  */
 async function prerenderRoute(render, shell, files, route, locale, theme, config) {
   // Filename pattern: index[.theme][.locale].html
@@ -225,7 +233,9 @@ async function prerenderRoute(render, shell, files, route, locale, theme, config
     }
 
     log.info(`Success: ${label}`);
-    return { outputPath, html };
+    // The page says when it last changed (dateModified) or says nothing.
+    const changed = (rendered.head?.schemas ?? []).map((schema) => schema.dateModified).find(Boolean);
+    return { route, outputPath, html, changed };
   } catch (error) {
     log.error(`Failed ${label}: ${error.message.substring(0, 150)}`);
     return null;
@@ -235,7 +245,7 @@ async function prerenderRoute(render, shell, files, route, locale, theme, config
 /**
  * Pre-render all route × locale × theme combinations
  * @param {Config} config
- * @returns {Promise<number>} Number of successful renders
+ * @returns {Promise<RenderedDocument[]>} The documents that were rendered and written
  */
 async function prerenderAll(config) {
   const shell = readFileSync(join(DIST_DIR, 'index.html'), 'utf8');
@@ -285,7 +295,7 @@ async function prerenderAll(config) {
     writeFileSync(outputPath, html, 'utf-8');
   }
 
-  return rendered.length;
+  return rendered;
 }
 
 /**
@@ -308,11 +318,15 @@ function generateWorker(config) {
 }
 
 /**
- * Generate sitemap.xml from routes and config
+ * Generate sitemap.xml from routes and config. A page stands in it with the
+ * date it gives itself (lastmod). A page that gives none has no date here
+ * either: the day of the build would say that every page changed in every
+ * build.
  * @param {Config} config
+ * @param {RenderedDocument[]} documents
  */
-function generateSitemap(config) {
-  const today = new Date().toISOString().split('T')[0];
+function generateSitemap(config, documents) {
+  const changed = new Map(documents.filter((document) => document.changed).map((document) => [document.route, document.changed]));
   const productionUrl = config.production_url.replace(/\/$/, '');
   const listed = config.routes.filter((route) => !config.unlisted_routes.includes(route));
 
@@ -331,7 +345,7 @@ function generateSitemap(config) {
     return [
       '  <url>',
       `    <loc>${loc}</loc>`,
-      `    <lastmod>${today}</lastmod>`,
+      ...(changed.has(route) ? [`    <lastmod>${changed.get(route)}</lastmod>`] : []),
       ...alternates,
       '  </url>',
     ].join('\n');
@@ -396,15 +410,16 @@ async function main() {
       return false;
     }
 
+    // Pre-render all routes
+    const documents = await prerenderAll(config);
+    const successCount = documents.length;
+    const total = (config.routes.length + 1) * config.locales.length * config.themes.length;
+
     // The worker, the site map and robots.txt are part of the build like the
     // documents: one that cannot be written ends the run below.
     generateWorker(config);
-    generateSitemap(config);
+    generateSitemap(config, documents);
     generateRobotsTxt(config);
-
-    // Pre-render all routes
-    const successCount = await prerenderAll(config);
-    const total = (config.routes.length + 1) * config.locales.length * config.themes.length;
 
     log.info(`Complete: ${successCount}/${total} successful`);
     return successCount === total;
