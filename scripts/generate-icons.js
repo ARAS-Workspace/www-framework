@@ -21,11 +21,11 @@
  *   assets/icons/apple-touch-icon-{180,152,120,76,60}.png  white bg (iOS home)
  *   assets/icons/android-chrome-{192,512}.png    white bg, safe-zone (maskable)
  *   favicon.ico                                  16+32+48, PNG-in-ICO
- *   assets/images/logo.png                       the site's signature, light on transparent
+ *   assets/images/logo.png                       the site's logo, light on transparent
  *
  * favicon.svg itself is the master and is served as-is; it is not regenerated.
- * logo.png is drawn from the signature the home page draws. Without one of the
- * two files the run stops at its start, and writes nothing.
+ * logo.png is drawn from the site's own drawing, src/local/brand/logo.svg.
+ * Without one of the two files the run stops at its start, and writes nothing.
  */
 
 import sharp from 'sharp';
@@ -37,7 +37,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const PUBLIC = path.join(ROOT, 'public');
 const ICONS = path.join(PUBLIC, 'assets', 'icons');
 const MASTER = path.join(PUBLIC, 'favicon.svg');
-const SIGNATURE = path.join(ROOT, 'src/pages/home/components/SignatureComponent/signature.svg');
+const LOGO = path.join(ROOT, 'src/local/brand/logo.svg');
 const log = (m) => console.log(`[icons] ${m}`);
 
 const TRANSPARENT = { r: 0, g: 0, b: 0, alpha: 0 };
@@ -51,7 +51,7 @@ const APPLE = [180, 152, 120, 76, 60];
 const ANDROID = [192, 512];
 const ICO = [16, 32, 48];
 
-for (const [what, file] of [['master', MASTER], ['signature', SIGNATURE]]) {
+for (const [what, file] of [['master', MASTER], ['logo', LOGO]]) {
   if (!existsSync(file)) {
     console.error(`[icons] ${what} not found: ${file}`);
     process.exit(1);
@@ -140,16 +140,15 @@ for (const size of ICO) {
 writeFileSync(path.join(PUBLIC, 'favicon.ico'), pngToIco(icoEntries));
 log(`favicon.ico (${ICO.join('+')})`);
 
-// logo.png — the on-site signature rendered in its dark-theme colour
-// (#f4f4f4 = Carbon g100 `--cds-text-primary`) on transparent, so the file
-// matches exactly how <SignatureComponent> paints in dark mode. Recolour the
-// SVG's `currentColor` (which the app drives via the theme) to that literal.
-const SIG_INK = '#f4f4f4';
-const sig = readFileSync(SIGNATURE, 'utf8').replace(/fill="currentColor"/g, `fill="${SIG_INK}"`);
-await sharp(Buffer.from(sig), { density: 200 })
+// logo.png — the drawing rendered in the ink of a dark theme (#f4f4f4 =
+// Carbon g100 `--cds-text-primary`) on transparent. Where the drawing paints in
+// `currentColor`, which the app drives via the theme, it is given that literal.
+const INK = '#f4f4f4';
+const logo = readFileSync(LOGO, 'utf8').replace(/fill="currentColor"/g, `fill="${INK}"`);
+await sharp(Buffer.from(logo), { density: 200 })
   .resize({ width: 1200 })
   .png()
   .toFile(path.join(PUBLIC, 'assets', 'images', 'logo.png'));
-log(`logo.png — signature (dark-mode ${SIG_INK}, transparent)`);
+log(`logo.png — logo drawing (dark-mode ${INK}, transparent)`);
 
-log(`done — ${n} PNG(s) + favicon.ico + logo.png from master + signature`);
+log(`done — ${n} PNG(s) + favicon.ico + logo.png from master + logo drawing`);

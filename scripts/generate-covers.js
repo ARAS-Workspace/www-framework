@@ -18,7 +18,8 @@
  *   node tools/scripts/generate-covers.js <slug> …   → only the named posts
  *
  * Covers are a **build artifact**, not committed source. This reads each post's
- * meta.json, renders the card via tools/scripts/og (config-driven), and writes it to
+ * meta.json, draws the site's card design (src/local/brand/cover.ts) with
+ * tools/scripts/og, and writes it to
  * public/assets/blog/<slug>/cover.<locale>.png. Vite copies public/ verbatim
  * into dist/, so the card ships at the stable, unhashed URL an OG crawler needs
  * (/assets/blog/<slug>/cover.<locale>.png) with no copy step of our own.
@@ -38,14 +39,15 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { config } from './og/og.config.js';
 import { createRenderer } from './og/lib/render.js';
 import { readIdentity, readSite } from './lib/site.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const OG_DIR = path.join(ROOT, 'tools/scripts/og');
+// The design of the card is the site's. It is read once there is a post to
+// draw: a site without posts need not have one.
+const DESIGN = 'src/local/brand/cover.ts';
 const POSTS_DIR = path.join(ROOT, 'src/pages/blog/posts');
 const OUT_DIR = path.join(ROOT, 'public/assets/blog');
 // The locales come from the site's reader, the author and the regions from
@@ -141,7 +143,9 @@ if (filter.size === 0) {
   rmSync(OUT_DIR, { recursive: true, force: true });
 }
 
-const { renderPng } = createRenderer(config, OG_DIR);
+if (!existsSync(path.join(ROOT, DESIGN))) throw new Error(`${DESIGN} not found: the site has posts and no design of their cover`);
+const { cover } = await import(pathToFileURL(path.join(ROOT, DESIGN)).href);
+const { renderPng } = createRenderer(cover, path.join(ROOT, path.dirname(DESIGN)));
 
 let written = 0;
 for (const slug of slugs) {
