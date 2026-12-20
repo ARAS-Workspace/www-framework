@@ -88,14 +88,13 @@ const ROUTES = buildRouteList(...ROUTER);
 // The folder each page is written in, by its route.
 const PAGES = buildRouteMap(...ROUTER);
 // What the site says of itself, from the files the build reads it from: its
-// address and its default language (src/local/site.json), the languages it
-// is served in (the language module's languages.json), and the prerender's
-// own settings (its config.yaml): the routes it leaves out of the site map,
-// and the address it renders the not-found document from.
+// address, its default language and the routes its site map leaves out
+// (src/local/site.json), and the languages it is served in (the language
+// module's languages.json). The address the not-found document is rendered
+// from is the prerender's own setting (its config.yaml).
 const SITE = readSite(ROOT);
 const ORIGIN = SITE.url.replace(/\/$/, '');
-const PRERENDER = yaml.load(readFileSync(path.join(__dirname, 'utils/prerender-utility/config.yaml'), 'utf8'));
-const UNLISTED = PRERENDER.exclude_from_sitemap ?? [];
+const NOT_FOUND_ROUTE = yaml.load(readFileSync(path.join(__dirname, 'utils/prerender-utility/config.yaml'), 'utf8')).not_found_route;
 
 if (!HASHED_JS || !HASHED_CSS || !HASHED_WOFF2) {
   console.error('[test-worker] could not locate hashed js/css/woff2 fixtures in dist/');
@@ -653,7 +652,7 @@ async function run() {
   });
 
   await test('the address the not-found document was rendered from is a 404 itself', async () => {
-    const r = await probe(PRERENDER.not_found_route);
+    const r = await probe(NOT_FOUND_ROUTE);
     expect(r.status === 404, `status ${r.status}`);
     expect(r.body.includes('error-page-section'), 'not the not-found document');
   });
@@ -716,7 +715,7 @@ async function run() {
         [...entry[1].matchAll(/<xhtml:link\b([^>]*)>/g)].map((link) => [attributes(link[1]).hreflang, attributes(link[1]).href])
       ),
     }));
-    const listed = ROUTES.filter((route) => !UNLISTED.includes(route));
+    const listed = ROUTES.filter((route) => !SITE.unlistedRoutes.includes(route));
     expect(entries.length === listed.length, `${entries.length} entries for ${listed.length} pages`);
     for (const route of listed) {
       const own = entries.filter((entry) => entry.address === addressOf(route, SITE.defaultLocale));

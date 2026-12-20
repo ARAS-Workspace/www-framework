@@ -19,7 +19,7 @@ import { dirname, join, relative, sep } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import yaml from 'js-yaml';
 import { buildRouteList, buildRoutePages } from '../../lib/route-sources.js';
-import { readSite } from '../../lib/site.js';
+import { readSite, SITE_FILE } from '../../lib/site.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -42,7 +42,7 @@ const MANIFEST_DIR = join(DIST_DIR, '.vite');
  * @property {string[]} themes
  * @property {string[]} routes
  * @property {string} not_found_route
- * @property {string[]} [exclude_from_sitemap]
+ * @property {string[]} unlisted_routes
  */
 
 const log = {
@@ -61,8 +61,11 @@ const log = {
  */
 function loadConfig() {
   const site = readSite(PROJECT_ROOT);
-  /** @type {{ not_found_route: string, exclude_from_sitemap?: string[] }} */
+  /** @type {{ not_found_route: string }} */
   const own = /** @type {any} */ (yaml.load(readFileSync(CONFIG_PATH, 'utf8')));
+  const routes = buildRouteList(ROUTER_PATH, SRC_ROOT);
+  const unknown = site.unlistedRoutes.filter((route) => !routes.includes(route));
+  if (unknown.length > 0) throw new Error(`${SITE_FILE}: unlistedRoutes names ${unknown.join(', ')}, which is no route of the site`);
 
   return {
     production_url: site.url,
@@ -73,8 +76,8 @@ function loadConfig() {
     themes: [site.themes.light, site.themes.dark],
     default_theme: site.themes.light,
     not_found_route: own.not_found_route,
-    exclude_from_sitemap: own.exclude_from_sitemap,
-    routes: buildRouteList(ROUTER_PATH, SRC_ROOT),
+    unlisted_routes: site.unlistedRoutes,
+    routes,
   };
 }
 
@@ -294,9 +297,9 @@ async function prerenderAll(config) {
 function generateSitemap(config) {
   const today = new Date().toISOString().split('T')[0];
   const productionUrl = config.production_url.replace(/\/$/, '');
-  const excluded = config.exclude_from_sitemap || [];
+  const listed = config.routes.filter((route) => !config.unlisted_routes.includes(route));
 
-  const urls = config.routes.filter((route) => !excluded.includes(route)).map((route) => {
+  const urls = listed.map((route) => {
     const loc = route === '/' ? productionUrl + '/' : `${productionUrl}${route}`;
 
     // hreflang alternates: the default locale is canonical at the BARE url
@@ -327,7 +330,7 @@ function generateSitemap(config) {
   ].join('\n');
 
   writeFileSync(join(DIST_DIR, 'sitemap.xml'), sitemap, 'utf-8');
-  log.info(`Sitemap generated (${config.routes.length} URLs)`);
+  log.info(`Sitemap generated (${listed.length} URLs)`);
 }
 
 /**

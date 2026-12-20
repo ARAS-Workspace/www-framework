@@ -1,11 +1,9 @@
 # This tool's own settings. The values of the site (its address, its default
-# locale and its themes) stand in src/local/site.json, and its locales are the
-# languages of the shared modules (src/shared/i18n/languages.json).
+# locale, its themes and the routes its site map leaves out) stand in
+# src/local/site.json, and its locales are the languages of the shared modules
+# (src/shared/i18n/languages.json).
 
 # The address the application's not-found page is rendered from. It names no
 # page, so the router's catch-all route draws the not-found page there, inside
 # the layout. The worker serves these documents with a 404.
 not_found_route: /not-found
-
-# Sitemap Settings
-exclude_from_sitemap: []

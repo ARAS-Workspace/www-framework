@@ -24,6 +24,7 @@ export const LANGUAGES_FILE = 'src/shared/i18n/languages.json';
  * @property {string} defaultLocale  The locale the bare address serves.
  * @property {{ light: string, dark: string }} themes  The two themes. The light one is what a first visit gets.
  * @property {string} timeZone  The time zone the dates of the content are written in, by its name in the IANA database.
+ * @property {string[]} unlistedRoutes  The routes of the site its site map leaves out. None where the file does not name the value.
  */
 
 /**
@@ -80,8 +81,10 @@ export function readSite(root) {
   if (!languages.includes(site.defaultLocale)) problems.push(`defaultLocale is not one of the languages of ${LANGUAGES_FILE}`);
   if (!text(site.themes?.light) || !text(site.themes?.dark)) problems.push('themes does not name a light and a dark theme');
   if (!text(site.timeZone) || !knownZone(site.timeZone)) problems.push('timeZone is not a time zone the runtime knows');
+  const unlistedRoutes = site.unlistedRoutes ?? [];
+  if (!Array.isArray(unlistedRoutes) || !unlistedRoutes.every((route) => text(route) && route.startsWith('/'))) problems.push('unlistedRoutes is not a list of routes');
   if (problems.length > 0) throw new Error(`${SITE_FILE}: ${problems.join(', ')}`);
-  return { ...site, locales: [site.defaultLocale, ...languages.filter((name) => name !== site.defaultLocale)] };
+  return { ...site, unlistedRoutes, locales: [site.defaultLocale, ...languages.filter((name) => name !== site.defaultLocale)] };
 }
 
 /**
