@@ -47,7 +47,6 @@ const MANIFEST_DIR = join(DIST_DIR, '.vite');
 const log = {
   info: (/** @type {string} */ msg) => console.log(`[INFO] ${msg}`),
   error: (/** @type {string} */ msg) => console.error(`[ERROR] ${msg}`),
-  warning: (/** @type {string} */ msg) => console.log(`[WARNING] ${msg}`),
 };
 
 /**
@@ -290,6 +289,25 @@ async function prerenderAll(config) {
 }
 
 /**
+ * Generate the edge worker from its template (_worker.js beside this file),
+ * with what the build knows of the site written in
+ * @param {Config} config
+ */
+function generateWorker(config) {
+  const workerTemplate = readFileSync(join(__dirname, '_worker.js'), 'utf-8');
+  const workerCode = workerTemplate
+    .replace('__LOCALES__', JSON.stringify(config.locales))
+    .replace('__DEFAULT_LOCALE__', `'${config.default_locale}'`)
+    .replace('__THEMES__', JSON.stringify(config.themes))
+    .replace('__DEFAULT_THEME__', `'${config.default_theme}'`)
+    .replace('__ROUTES__', JSON.stringify(config.routes))
+    .replace('__NOT_FOUND_ROUTE__', `'${config.not_found_route}'`);
+
+  writeFileSync(join(DIST_DIR, '_worker.js'), workerCode, 'utf-8');
+  log.info(`CF Worker built (locales: ${config.locales.join(', ')}, themes: ${config.themes.join(', ')}, routes: ${config.routes.length})`);
+}
+
+/**
  * Generate sitemap.xml from routes and config
  * @param {Config} config
  */
@@ -378,30 +396,11 @@ async function main() {
       return false;
     }
 
-    // Build CF Worker
-    try {
-      const workerTemplate = readFileSync(join(__dirname, '_worker.js'), 'utf-8');
-      const workerCode = workerTemplate
-        .replace('__LOCALES__', JSON.stringify(config.locales))
-        .replace('__DEFAULT_LOCALE__', `'${config.default_locale}'`)
-        .replace('__THEMES__', JSON.stringify(config.themes))
-        .replace('__DEFAULT_THEME__', `'${config.default_theme}'`)
-        .replace('__ROUTES__', JSON.stringify(config.routes))
-        .replace('__NOT_FOUND_ROUTE__', `'${config.not_found_route}'`);
-
-      writeFileSync(join(DIST_DIR, '_worker.js'), workerCode, 'utf-8');
-      log.info(`CF Worker built (locales: ${config.locales.join(', ')}, themes: ${config.themes.join(', ')}, routes: ${config.routes.length})`);
-    } catch (error) {
-      log.warning(`Failed to build _worker.js: ${error.message}`);
-    }
-
-    // Generate SEO files
-    try {
-      generateSitemap(config);
-      generateRobotsTxt(config);
-    } catch (error) {
-      log.warning(`Failed to generate sitemap/robots.txt: ${error.message}`);
-    }
+    // The worker, the site map and robots.txt are part of the build like the
+    // documents: one that cannot be written ends the run below.
+    generateWorker(config);
+    generateSitemap(config);
+    generateRobotsTxt(config);
 
     // Pre-render all routes
     const successCount = await prerenderAll(config);
