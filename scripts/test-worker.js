@@ -27,10 +27,15 @@
  * document for a person, plain text for a machine), and a second spelling of
  * a page's address redirects to the page.
  *
- * A last section holds what a search engine is told: the address a document
+ * One more section holds what a search engine is told: the address a document
  * names for itself, the site map and what the worker serves at that address
  * agree, and both list the languages in one order, the default one first. The
  * site map gives a page the date the page gives itself.
+ *
+ * The last section is the exception to the first paragraph. The worker has an
+ * answer for a file that is missing, and a whole build misses none. There the
+ * worker of the build is called in this process, over a store that holds only
+ * what a test puts in it.
  *
  * The suite knows no site. Its pages, its languages and its two themes are
  * read from where the build reads them, and the examples the tests ask for
@@ -46,7 +51,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import yaml from 'js-yaml';
 import { buildRouteList, buildRouteMap } from './lib/route-sources.js';
 import { readSite } from './lib/site.js';
@@ -824,6 +829,67 @@ async function run() {
       }
     }
     expect(blocks > 0, 'no page carries structured data');
+  });
+
+  section('8. A build that is not whole — what the worker answers where a file is missing');
+
+  const { default: worker } = await import(pathToFileURL(path.join(DIST, '_worker.js')).href);
+  const TYPES = { '.html': 'text/html', '.txt': 'text/plain', '.js': 'text/javascript' };
+  // Ask the worker over a store of the files given, each holding its own path
+  // as its text. One the store does not hold is a 404 there.
+  const askOver = async (files, pathname, headers = {}) => {
+    const fetch = async (asked) => {
+      const file = new URL(asked.url ?? asked).pathname;
+      if (!files.includes(file)) return new Response('', { status: 404 });
+      return new Response(file, { headers: { 'Content-Type': TYPES[path.extname(file)] } });
+    };
+    const res = await worker.fetch(new Request(ORIGIN + pathname, { headers }), { ASSETS: { fetch } });
+    return { status: res.status, headers: res.headers, body: await res.text() };
+  };
+  const BOTH = { cookie: `preferred_theme=${DARK}; preferred_locale=${OTHER}` };
+
+  await test('a page without its llms text in a language gives the default one, and says which it is', async () => {
+    const text = `${SUBPAGE}/llms/${DEFAULT}.txt`;
+    const r = await askOver([text], `${SUBPAGE}/llms.txt?locale=${OTHER}`);
+    expect(r.status === 200 && r.body === text, `${r.status}, ${r.body}`);
+    expect(header(r, 'content-language') === DEFAULT, `Content-Language ${header(r, 'content-language')}`);
+  });
+
+  await test('a file the store does not hold is a plain 404, never stored', async () => {
+    const r = await askOver([], '/no-such-image.png');
+    expect(r.status === 404 && r.body === 'Not Found\n', `${r.status}, ${JSON.stringify(r.body)}`);
+    expect(header(r, 'cache-control') === 'no-store', `Cache-Control ${header(r, 'cache-control')}`);
+  });
+
+  await test('a script outside /assets/ is revalidated: its name does not say what it holds', async () => {
+    const r = await askOver(['/script.js'], '/script.js');
+    expect(r.status === 200, `status ${r.status}`);
+    expect(header(r, 'cache-control') === 'no-cache', `Cache-Control ${header(r, 'cache-control')}`);
+  });
+
+  await test('a page without its document in a theme keeps the language, not the theme', async () => {
+    const inLanguage = `${SUBPAGE}/index.${OTHER}.html`;
+    const r = await askOver([inLanguage, `${SUBPAGE}/index.${DARK}.html`, `${SUBPAGE}/index.html`], SUBPAGE, BOTH);
+    expect(r.status === 200 && r.body === inLanguage, `${r.status}, ${r.body}`);
+    expect(header(r, 'content-language') === OTHER, `Content-Language ${header(r, 'content-language')}`);
+  });
+
+  await test('a page without a document in a language gives the default one, and says which it is', async () => {
+    const inTheme = `${SUBPAGE}/index.${DARK}.html`;
+    const bare = `${SUBPAGE}/index.html`;
+    for (const [held, served] of [[[inTheme, bare], inTheme], [[bare], bare]]) {
+      const r = await askOver(held, SUBPAGE, BOTH);
+      expect(r.status === 200 && r.body === served, `${r.status}, ${r.body}, not ${served}`);
+      expect(header(r, 'content-language') === DEFAULT, `${served}: Content-Language ${header(r, 'content-language')}`);
+    }
+  });
+
+  await test('a page without any document is a 404: the not-found document, or the plain answer without one', async () => {
+    const document = `${NOT_FOUND_ROUTE}/index.html`;
+    const r = await askOver([document], SUBPAGE);
+    expect(r.status === 404 && r.body === document, `${r.status}, ${r.body}`);
+    const plain = await askOver([], SUBPAGE);
+    expect(plain.status === 404 && plain.body === 'Not Found\n', `${plain.status}, ${JSON.stringify(plain.body)}`);
   });
 }
 
