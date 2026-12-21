@@ -23,10 +23,10 @@ metin durur.
 
 Her sitenin kökünde durur ve üç dalı getirir.
 
-| Komut                   | Yaptığı iş                                                                           |
-|-------------------------|--------------------------------------------------------------------------------------|
-| `./framework.sh`        | Sitenin gösterdiği commit'leri getirir. Klondan sonra boş gelen üç klasörü doldurur. |
-| `./framework.sh update` | Her dalın en yeni commit'ini getirir ve paketleri yeniden kurar.                     |
+| Komut                   | Yaptığı iş                                                                                           |
+|-------------------------|------------------------------------------------------------------------------------------------------|
+| `./framework.sh`        | Sitenin gösterdiği commit'leri getirir. Klondan sonra boş gelen üç klasörü doldurur.                 |
+| `./framework.sh update` | Her dalın en yeni commit'ini getirir, paketleri yeniden kurar ve kilit dosyasında tek React bırakır. |
 
 Betik her koştuğunda şunları da yapar:
 
@@ -82,6 +82,9 @@ npm ci
    | `tsconfig.json`  | `extends` içinde `./base/tsconfig.json`                                  |
    | `vite.config.ts` | `mergeConfig` ile `./base/vite.config.ts`                                |
    | `index.html`     | Betik olarak `./base/entry/main.tsx`                                     |
+
+4. `./framework.sh update` komutunu çalıştırın. Paketleri kurar ve ilk kilit
+   dosyasını yazar.
 
 ## Lisans
 

@@ -24,10 +24,10 @@ text.
 
 It stands in the root of every site and brings the three branches.
 
-| Command                 | What it does                                                                               |
-|-------------------------|--------------------------------------------------------------------------------------------|
-| `./framework.sh`        | Brings the commits the site names. It fills the three folders, which a clone leaves empty. |
-| `./framework.sh update` | Brings the newest commit of each branch and installs the packages again.                   |
+| Command                 | What it does                                                                                               |
+|-------------------------|------------------------------------------------------------------------------------------------------------|
+| `./framework.sh`        | Brings the commits the site names. It fills the three folders, which a clone leaves empty.                 |
+| `./framework.sh update` | Brings the newest commit of each branch, installs the packages again and holds the lock file to one React. |
 
 Each run also does the following:
 
@@ -85,6 +85,9 @@ npm ci
    | `tsconfig.json`  | `./base/tsconfig.json` in its `extends`                            |
    | `vite.config.ts` | `./base/vite.config.ts` through `mergeConfig`                      |
    | `index.html`     | `./base/entry/main.tsx` as its script                              |
+
+4. Run `./framework.sh update`. It installs the packages and writes the first
+   lock file.
 
 ## Licence
 
