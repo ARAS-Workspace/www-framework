@@ -8,6 +8,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 
 import { siteShell } from '../tools/scripts/lib/shell.js';
+import { NONCE_PLACEHOLDER } from '../tools/scripts/lib/csp.js';
 
 /** The folder of the site this one hangs in. */
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -34,6 +35,12 @@ export default defineConfig({
     // the same URL, proving the sidecars were never read. They were 62% of
     // dist's file count and bought nothing.
   ],
+  // Every script and style tag of the shell carries the place of the nonce,
+  // and so does a tag Vite adds in the browser. The worker writes a new nonce
+  // there for each document it sends (tools/scripts/lib/csp.js).
+  html: {
+    cspNonce: NONCE_PLACEHOLDER,
+  },
   server: {
     port: 5173,
     open: false,
