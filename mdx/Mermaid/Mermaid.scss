@@ -156,6 +156,20 @@
   }
 }
 
+// A label is a paragraph inside the diagram, and the page's paragraph rule
+// (.mdx-content p) reaches it. Mermaid measures the boxes with the diagram's
+// own type, so the label takes its type and its colour from the diagram.
+.mermaid-container,
+.mermaid-fullscreen-modal {
+  .nodeLabel p,
+  .edgeLabel p {
+    margin: 0;
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+  }
+}
+
 .mermaid-container text,
 .mermaid-fullscreen-modal text {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif !important;
