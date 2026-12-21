@@ -1,5 +1,5 @@
 // Written in during the build (prerender.js): the locales from the language
-// module's languages.json, the default one and the themes from
+// module's languages.json, the default one, the themes and the redirects from
 // src/local/site.json, the routes from the router, the not-found route from
 // config.yaml.
 // noinspection JSUnresolvedVariable,JSUnresolvedReference
@@ -9,6 +9,7 @@ const DEFAULT_LOCALE = __DEFAULT_LOCALE__;
 const THEMES = __THEMES__;
 const DEFAULT_THEME = __DEFAULT_THEME__;
 const ROUTES = __ROUTES__;
+const REDIRECTS = __REDIRECTS__;
 const NOT_FOUND_ROUTE = __NOT_FOUND_ROUTE__;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -29,6 +30,10 @@ const NOT_FOUND_ROUTE = __NOT_FOUND_ROUTE__;
 // routes in (ROUTES, next to the locales and themes), so a path either names a
 // page or it does not. Pages answers a file it cannot find with the home
 // document and a 200; no stage reads that answer as a hit.
+//
+// A path that names no page may still lead to one: the site lists the
+// addresses its pages moved from, and the ones another page stands in for
+// (REDIRECTS). The llms text of such an address is sent on with it.
 //
 // A miss is a 404 for everyone. A machine gets the protocol's plain answer,
 // because agents read status codes, not rendered pages. A person gets the
@@ -102,13 +107,23 @@ function detectTheme(request) {
 // ── The route ────────────────────────────────────────────────────────────────
 
 /**
+ * The redirect the site lists for an address.
+ * @param {string} address
+ * @returns {{ from: string, to: string, status: number } | undefined}
+ */
+function sentOn(address) {
+  return REDIRECTS.find(({ from }) => from === address);
+}
+
+/**
  * Match a path against the routes the build prerendered. A trailing slash is
  * the same page. A path that differs from a route only in letter case, or that
  * names a page by its file (`/index.html`, `/<route>/index.html`,
  * `/<route>.html`), is not a page of its own: it redirects to the route, the
- * way the client router and a static host read such an address.
+ * way the client router and a static host read such an address. An address
+ * the site sends on is read in the same spellings.
  * @param {string} pathname
- * @returns {{ route: string } | { redirect: string } | null} null when no page stands behind the path
+ * @returns {{ route: string } | { redirect: string, status: number } | null} null when no page stands behind the path
  */
 function resolveRoute(pathname) {
   const trimmed = pathname.replace(/\/+$/, '') || '/';
@@ -116,7 +131,20 @@ function resolveRoute(pathname) {
 
   const named = (trimmed.replace(/\/index\.html$/i, '').replace(/\.html$/i, '') || '/').toLowerCase();
   const match = ROUTES.find((route) => route.toLowerCase() === named);
-  return match ? { redirect: match } : null;
+  if (match) return { redirect: match, status: 308 };
+  const sent = sentOn(named);
+  return sent ? { redirect: sent.to, status: sent.status } : null;
+}
+
+/**
+ * The answer that sends a visitor on. It is asked again each time, like
+ * everything a deploy may change.
+ * @param {string} location
+ * @param {number} status
+ * @returns {Response}
+ */
+function sendTo(location, status) {
+  return new Response(null, { status, headers: { Location: location, 'Cache-Control': REVALIDATE } });
 }
 
 /**
@@ -239,22 +267,21 @@ export default {
     // `<name>.txt` maps to `<name>/<locale>.txt`: per-page files live at
     // `<route>/llms/<locale>.txt`, the concatenated dump at `/llms-full/…`.
     // A miss is an explicit text 404 — falling through would answer a .txt
-    // address with a document no agent can read as text.
+    // address with a document no agent can read as text. The text of a page
+    // that is sent on is sent on too.
     if (pathname.endsWith('/llms.txt') || pathname.endsWith('/llms-full.txt')) {
       const md = await tryServeMarkdown(env, url, locale, pathname.replace(/\.txt$/, ''));
-      return md ?? plainNotFound();
+      if (md) return md;
+      const sent = sentOn(pathname.replace(/\/llms\.txt$/, ''));
+      return sent ? sendTo(`${sent.to.replace(/\/$/, '')}/llms.txt${url.search}`, sent.status) : plainNotFound();
     }
 
     // ── 2. The route ─────────────────────────────────────────────────────────
     // Asked once, before anything touches the asset store. A second spelling
-    // of a page's address is sent to the page, query string kept.
+    // of a page's address is sent to the page, and so is an address the site
+    // lists, query string kept.
     const resolved = resolveRoute(pathname);
-    if (resolved && 'redirect' in resolved) {
-      return new Response(null, {
-        status: 308,
-        headers: { Location: resolved.redirect + url.search, 'Cache-Control': REVALIDATE },
-      });
-    }
+    if (resolved && 'redirect' in resolved) return sendTo(resolved.redirect + url.search, resolved.status);
 
     // ── 3. Static files ──────────────────────────────────────────────────────
     // Any dotted path that is not a page and not an .html address. A miss is a

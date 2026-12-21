@@ -42,6 +42,7 @@ const MANIFEST_DIR = join(DIST_DIR, '.vite');
  * @property {string[]} routes
  * @property {string} not_found_route
  * @property {string[]} unlisted_routes
+ * @property {import('../../lib/site.js').Redirect[]} redirects
  * @property {string[]} preload_fonts
  */
 
@@ -73,6 +74,10 @@ function loadConfig() {
   const routes = buildRouteList(ROUTER_PATH, SRC_ROOT);
   const unknown = site.unlistedRoutes.filter((route) => !routes.includes(route));
   if (unknown.length > 0) throw new Error(`${SITE_FILE}: unlistedRoutes names ${unknown.join(', ')}, which is no route of the site`);
+  for (const { from, to } of site.redirects) {
+    if (routes.includes(from)) throw new Error(`${SITE_FILE}: redirects sends ${from} away, which is a route of the site`);
+    if (!routes.includes(to)) throw new Error(`${SITE_FILE}: redirects sends ${from} to ${to}, which is no route of the site`);
+  }
 
   return {
     production_url: site.url,
@@ -84,6 +89,7 @@ function loadConfig() {
     default_theme: site.themes.light,
     not_found_route: own.not_found_route,
     unlisted_routes: site.unlistedRoutes,
+    redirects: site.redirects,
     preload_fonts: own.preload_fonts ?? [],
     routes,
   };
@@ -332,6 +338,7 @@ function generateWorker(config) {
     .replace('__THEMES__', JSON.stringify(config.themes))
     .replace('__DEFAULT_THEME__', `'${config.default_theme}'`)
     .replace('__ROUTES__', JSON.stringify(config.routes))
+    .replace('__REDIRECTS__', JSON.stringify(config.redirects))
     .replace('__NOT_FOUND_ROUTE__', `'${config.not_found_route}'`);
 
   writeFileSync(join(DIST_DIR, '_worker.js'), workerCode, 'utf-8');

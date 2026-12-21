@@ -25,7 +25,8 @@
  * broke. Every assertion states the *observed, intended* contract: a path
  * with no page and no file behind it answers 404 (the application's not-found
  * document for a person, plain text for a machine), and a second spelling of
- * a page's address redirects to the page.
+ * a page's address redirects to the page. An address the site sends on leads
+ * to its page, and no step of a page's address is left without an answer.
  *
  * One more section holds what a search engine is told: the address a document
  * names for itself, the site map and what the worker serves at that address
@@ -96,11 +97,11 @@ const ROUTES = buildRouteList(...ROUTER);
 // The folder each page is written in, by its route.
 const PAGES = buildRouteMap(...ROUTER);
 // What the site says of itself, from the files the build reads it from: its
-// address, its default language and the routes its site map leaves out
-// (src/local/site.json), and the languages it is served in (the language
-// module's languages.json). The address the not-found document is rendered
-// from and the fonts every document names are the prerender's own settings
-// (its config.yaml).
+// address, its default language, the routes its site map leaves out and the
+// addresses it sends on (src/local/site.json), and the languages it is served
+// in (the language module's languages.json). The address the not-found
+// document is rendered from and the fonts every document names are the
+// prerender's own settings (its config.yaml).
 const SITE = readSite(ROOT);
 const ORIGIN = SITE.url.replace(/\/$/, '');
 const { not_found_route: NOT_FOUND_ROUTE, preload_fonts: FONTS = [] } = yaml.load(
@@ -442,6 +443,38 @@ async function run() {
     const r = await probe(`${UNDER}/index.html?locale=${OTHER}`);
     expect(r.status === 308, `status ${r.status}`);
     expect(header(r, 'location') === `${PAGE}?locale=${OTHER}`, `Location ${header(r, 'location')}`);
+  });
+
+  const SENT = SITE.redirects;
+  const NONE_SENT = 'the site sends no address on';
+  await testIf(SENT.length > 0, NONE_SENT, `each of the ${SENT.length} addresses the site sends on leads to its page, for good or for now as listed`, async () => {
+    for (const { from, to, status } of SENT) {
+      for (const asked of [from, `${from}/`, from.toUpperCase(), `${from}?locale=${OTHER}`]) {
+        const r = await probe(asked);
+        const location = `${to}${asked.includes('?') ? `?locale=${OTHER}` : ''}`;
+        expect(r.status === status, `${asked}: status ${r.status}, not ${status}`);
+        expect(header(r, 'location') === location, `${asked}: Location ${header(r, 'location')}, not ${location}`);
+        expect(header(r, 'cache-control') === 'no-cache', `${asked}: Cache-Control ${header(r, 'cache-control')}`);
+      }
+    }
+  });
+
+  await testIf(SENT.length > 0, NONE_SENT, 'the llms text of such an address is sent on with it', async () => {
+    for (const { from, to, status } of SENT) {
+      const r = await probe(`${from}/llms.txt?locale=${OTHER}`);
+      const location = `${to === '/' ? '' : to}/llms.txt?locale=${OTHER}`;
+      expect(r.status === status, `${from}/llms.txt: status ${r.status}, not ${status}`);
+      expect(header(r, 'location') === location, `${from}/llms.txt: Location ${header(r, 'location')}, not ${location}`);
+    }
+  });
+
+  // A visitor who cuts the end off an address asks for the step above it.
+  const STEPS = [...new Set(SUBPAGES.flatMap((route) => route.split('/').slice(2).map((_, index) => route.split('/').slice(0, index + 2).join('/'))))];
+  await testIf(STEPS.length > 0, 'no page stands below another step', `each of the ${STEPS.length} steps above a page is a page, or leads to one`, async () => {
+    for (const step of STEPS) {
+      const r = await probe(step);
+      expect([200, 307, 308].includes(r.status), `${step}: status ${r.status}`);
+    }
   });
 
   await test('an .html address with no page behind it is a 404, a variant file by its name included', async () => {

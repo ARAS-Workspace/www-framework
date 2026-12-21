@@ -25,6 +25,14 @@ export const LANGUAGES_FILE = 'src/shared/i18n/languages.json';
  * @property {{ light: string, dark: string }} themes  The two themes. The light one is what a first visit gets.
  * @property {string} timeZone  The time zone the dates of the content are written in, by its name in the IANA database.
  * @property {string[]} unlistedRoutes  The routes of the site its site map leaves out. None where the file does not name the value.
+ * @property {Redirect[]} redirects  The addresses that are no page and lead to one. None where the file does not name the value.
+ */
+
+/**
+ * An address that is no page of the site and the page it leads to: one that
+ * moved for good (308), or one another page stands in for (307).
+ *
+ * @typedef {{ from: string, to: string, status: 307 | 308 }} Redirect
  */
 
 /**
@@ -40,6 +48,22 @@ function knownZone(name) {
   } catch {
     return false;
   }
+}
+
+/**
+ * The redirects as the site's file names them, from address to address under
+ * "permanent" and "temporary".
+ *
+ * @param {any} named
+ * @returns {Redirect[] | null} null when the file names something else there
+ */
+function readRedirects(named) {
+  const { permanent = {}, temporary = {}, ...rest } = named ?? {};
+  const route = (/** @type {unknown} */ value) => typeof value === 'string' && /^\/.*[^/]$|^\/$/.test(value);
+  const list = [permanent, temporary].flatMap((held, index) =>
+    Object.entries(held ?? {}).map(([from, to]) => ({ from, to, status: /** @type {307 | 308} */ (index === 0 ? 308 : 307) }))
+  );
+  return Object.keys(rest).length === 0 && list.every(({ from, to }) => route(from) && route(to)) ? list : null;
 }
 
 /**
@@ -83,6 +107,8 @@ export function readSite(root) {
   if (!text(site.timeZone) || !knownZone(site.timeZone)) problems.push('timeZone is not a time zone the runtime knows');
   const unlistedRoutes = site.unlistedRoutes ?? [];
   if (!Array.isArray(unlistedRoutes) || !unlistedRoutes.every((route) => text(route) && route.startsWith('/'))) problems.push('unlistedRoutes is not a list of routes');
+  const redirects = readRedirects(site.redirects);
+  if (redirects === null) problems.push('redirects does not name addresses under "permanent" and "temporary"');
   if (problems.length > 0) throw new Error(`${SITE_FILE}: ${problems.join(', ')}`);
   return {
     url: site.url,
@@ -91,6 +117,7 @@ export function readSite(root) {
     themes: site.themes,
     timeZone: site.timeZone,
     unlistedRoutes,
+    redirects: redirects ?? [],
   };
 }
 
