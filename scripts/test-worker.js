@@ -56,6 +56,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import yaml from 'js-yaml';
+import { loadEnv } from 'vite';
+import { contentSecurityPolicy, NONCE_PLACEHOLDER, NONCE_SOURCE, PERMISSIONS_POLICY } from './lib/csp.js';
 import { buildRouteList, buildRouteMap } from './lib/route-sources.js';
 import { readSite } from './lib/site.js';
 
@@ -217,6 +219,9 @@ function expect(cond, detail) {
 
 const header = (r, name) => r.headers.get(name) || '';
 const sha = (s) => createHash('sha256').update(s).digest('hex');
+// A document as the build wrote it: each response carries a nonce of its own,
+// and two answers are the same document when only that differs.
+const documentSha = (r) => sha(r.body.replace(/\snonce="[^"]*"/g, ' nonce=""'));
 
 // The language and the theme a document says it is in: the attributes of its
 // <html> tag, where the build writes them. They are not looked for in the
@@ -334,7 +339,7 @@ async function run() {
       const r = await probe(asked, cookie ? { cookie } : {});
       const what = `${asked} ${cookie}`.trim();
       expect(r.status === 200, `${what}: status ${r.status}`);
-      expect(sha(r.body) === sha(plain.body), `${what}: not the document the page serves by default`);
+      expect(documentSha(r) === documentSha(plain), `${what}: not the document the page serves by default`);
       expect(header(r, 'content-language') === DEFAULT, `${what}: Content-Language ${header(r, 'content-language')}`);
     }
   });
@@ -622,7 +627,7 @@ async function run() {
       const plain = await probe(page);
       const r = await probe(`${page}/`);
       expect(r.status === 200, `${page}/: status ${r.status}`);
-      expect(sha(r.body) === sha(plain.body), `${page}/: not the document of ${page}`);
+      expect(documentSha(r) === documentSha(plain), `${page}/: not the document of ${page}`);
     }
   });
 
@@ -695,6 +700,49 @@ async function run() {
       const r = await probe(file);
       expect(r.status === 200 && header(r, 'content-type').includes(type), `${file}: ${r.status}, ${header(r, 'content-type')}`);
     }
+  });
+
+  // A document is sent with a nonce of its own (lib/csp.js): the policy names
+  // it, and so does every tag the build marked for it. The policy is the one
+  // every site has, with the sources this site adds.
+  const POLICY = contentSecurityPolicy(SITE.contentSecurityPolicy, loadEnv('production', ROOT, 'VITE_'));
+  const nonceOf = (r) => header(r, 'content-security-policy').match(/'nonce-([^']+)'/)?.[1] ?? '';
+
+  await test('every document is sent with the policy of the site and a nonce of its own', async () => {
+    for (const page of [...ROUTES, NOWHERE]) {
+      for (const cookie of ['', `preferred_theme=${DARK}; preferred_locale=${OTHER}`]) {
+        const r = await probe(page, { cookie });
+        const nonce = nonceOf(r);
+        expect(nonce.length >= 16 && nonce !== NONCE_PLACEHOLDER, `${page}: the policy names no nonce of its own`);
+        expect(header(r, 'content-security-policy') === POLICY.replace(NONCE_SOURCE, `'nonce-${nonce}'`), `${page}: ${header(r, 'content-security-policy')}`);
+        expect(header(r, 'permissions-policy') === PERMISSIONS_POLICY, `${page}: Permissions-Policy ${header(r, 'permissions-policy')}`);
+      }
+    }
+  });
+
+  await test('every script and style sheet a document names carries the nonce of its answer', async () => {
+    for (const page of [...ROUTES, NOWHERE]) {
+      for (const locale of SITE.locales) {
+        const r = await probe(`${page}?locale=${locale}`);
+        const nonce = nonceOf(r);
+        const marked = [
+          ...tags(r, 'script').filter((script) => script.src),
+          ...tags(r, 'link').filter((link) => ['modulepreload', 'stylesheet'].includes(link.rel)),
+          // Vite reads the nonce from here for a tag it adds in the browser.
+          ...tags(r, 'meta').filter((meta) => meta.property === 'csp-nonce'),
+        ];
+        expect(marked.some((tag) => tag.property === 'csp-nonce'), `${page} in ${locale}: no tag gives Vite the nonce`);
+        const unmarked = marked.filter((tag) => tag.nonce !== nonce).map((tag) => tag.src ?? tag.href ?? tag.property);
+        expect(unmarked.length === 0, `${page} in ${locale}: ${unmarked.length} without the nonce, ${unmarked[0]}`);
+        expect(!r.body.includes(NONCE_PLACEHOLDER), `${page} in ${locale}: the placeholder of the nonce is left in it`);
+      }
+    }
+  });
+
+  await test('the next answer of a document has another nonce', async () => {
+    const answers = await Promise.all([PAGE, PAGE, PAGE].map((page) => probe(page)));
+    const nonces = new Set(answers.map(nonceOf));
+    expect(nonces.size === 3, `${nonces.size} nonce(s) in three answers`);
   });
 
   section('6. Not found — a 404 for everyone, the app\'s not-found document for a person');
@@ -775,7 +823,7 @@ async function run() {
     const home = await probe('/');
     for (const asked of [NOWHERE, `${UNDER}${NOWHERE}`, '/no-such.html', '/no-such-image.png', '/.env']) {
       const r = await probe(asked);
-      expect(sha(r.body) !== sha(home.body), `${asked}: the home document`);
+      expect(documentSha(r) !== documentSha(home), `${asked}: the home document`);
     }
   });
 

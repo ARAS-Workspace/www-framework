@@ -11,6 +11,7 @@
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { SITE_DIRECTIVES } from './csp.js';
 
 /** The file the site's values stand in, from the repository's root. */
 export const SITE_FILE = 'src/local/site.json';
@@ -26,6 +27,7 @@ export const LANGUAGES_FILE = 'src/shared/i18n/languages.json';
  * @property {string} timeZone  The time zone the dates of the content are written in, by its name in the IANA database.
  * @property {string[]} unlistedRoutes  The routes of the site its site map leaves out. None where the file does not name the value.
  * @property {Redirect[]} redirects  The addresses that are no page and lead to one. None where the file does not name the value.
+ * @property {Record<string, string[]>} contentSecurityPolicy  The sources the site adds to the policy of its documents (lib/csp.js), by directive. None where the file does not name the value.
  */
 
 /**
@@ -64,6 +66,20 @@ function readRedirects(named) {
     Object.entries(held ?? {}).map(([from, to]) => ({ from, to, status: /** @type {307 | 308} */ (index === 0 ? 308 : 307) }))
   );
   return Object.keys(rest).length === 0 && list.every(({ from, to }) => route(from) && route(to)) ? list : null;
+}
+
+/**
+ * The sources the site adds to the policy of its documents, by directive. A
+ * source is one word: a directive and the next source would stand in it.
+ *
+ * @param {any} named
+ * @returns {Record<string, string[]> | null} null when the file names something else there
+ */
+function readPolicy(named) {
+  if (named === null || typeof named !== 'object' || Array.isArray(named)) return null;
+  const source = (/** @type {unknown} */ value) => typeof value === 'string' && /^[^\s;,]+$/.test(value);
+  const known = Object.entries(named).every(([directive, sources]) => SITE_DIRECTIVES.includes(directive) && Array.isArray(sources) && sources.every(source));
+  return known ? named : null;
 }
 
 /**
@@ -109,6 +125,8 @@ export function readSite(root) {
   if (!Array.isArray(unlistedRoutes) || !unlistedRoutes.every((route) => text(route) && route.startsWith('/'))) problems.push('unlistedRoutes is not a list of routes');
   const redirects = readRedirects(site.redirects);
   if (redirects === null) problems.push('redirects does not name addresses under "permanent" and "temporary"');
+  const contentSecurityPolicy = readPolicy(site.contentSecurityPolicy ?? {});
+  if (contentSecurityPolicy === null) problems.push(`contentSecurityPolicy does not name sources under ${SITE_DIRECTIVES.join(', ')}`);
   if (problems.length > 0) throw new Error(`${SITE_FILE}: ${problems.join(', ')}`);
   return {
     url: site.url,
@@ -118,6 +136,7 @@ export function readSite(root) {
     timeZone: site.timeZone,
     unlistedRoutes,
     redirects: redirects ?? [],
+    contentSecurityPolicy: contentSecurityPolicy ?? {},
   };
 }
 

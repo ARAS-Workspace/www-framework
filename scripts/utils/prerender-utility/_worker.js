@@ -1,7 +1,8 @@
 // Written in during the build (prerender.js): the locales from the language
 // module's languages.json, the default one, the themes and the redirects from
 // src/local/site.json, the routes from the router, the not-found route from
-// config.yaml.
+// config.yaml, the policies documents are sent with from lib/csp.js and the
+// site's own sources.
 // noinspection JSUnresolvedVariable,JSUnresolvedReference
 
 const LOCALES = __LOCALES__;
@@ -11,6 +12,9 @@ const DEFAULT_THEME = __DEFAULT_THEME__;
 const ROUTES = __ROUTES__;
 const REDIRECTS = __REDIRECTS__;
 const NOT_FOUND_ROUTE = __NOT_FOUND_ROUTE__;
+const CONTENT_SECURITY_POLICY = __CONTENT_SECURITY_POLICY__;
+const PERMISSIONS_POLICY = __PERMISSIONS_POLICY__;
+const NONCE_PLACEHOLDER = __NONCE_PLACEHOLDER__;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The site's edge worker. Every request flows through seven stages, in order:
@@ -168,6 +172,27 @@ function documentCandidates(route, locale, theme) {
   ];
 }
 
+/**
+ * A document as it is sent: with a nonce of its own, written into the policy
+ * and into every tag the build marked for it. A script runs only where its
+ * tag carries the nonce of the response it came in, so the nonce is new each
+ * time and the document is never stored with it.
+ * @param {Response} response  The document as the asset store holds it.
+ * @param {number} status
+ * @param {Headers} headers
+ * @returns {Promise<Response>}
+ */
+async function sendDocument(response, status, headers) {
+  const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
+  const body = (await response.text()).replaceAll(`nonce="${NONCE_PLACEHOLDER}"`, `nonce="${nonce}"`);
+  headers.set('Content-Security-Policy', CONTENT_SECURITY_POLICY.replace(`'nonce-${NONCE_PLACEHOLDER}'`, `'nonce-${nonce}'`));
+  headers.set('Permissions-Policy', PERMISSIONS_POLICY);
+  // The length of the stored file is not the length of this body.
+  headers.delete('Content-Length');
+  headers.delete('ETag');
+  return new Response(body, { status, headers });
+}
+
 // ── Misses ───────────────────────────────────────────────────────────────────
 
 /**
@@ -210,7 +235,7 @@ async function notFound(env, url, request, locale, theme) {
         headers.set('Content-Language', candidate.serves);
         headers.set('Vary', 'Accept, Cookie');
         headers.set('Cache-Control', 'no-store');
-        return new Response(response.body, { status: 404, headers });
+        return sendDocument(response, 404, headers);
       }
     } catch {
       // try next
@@ -338,7 +363,7 @@ export default {
           // The document is the map to the current hashed chunks — a stale
           // copy points at purged files, so it is revalidated every time.
           headers.set('Cache-Control', REVALIDATE);
-          return new Response(response.body, { status: 200, headers });
+          return sendDocument(response, 200, headers);
         }
       } catch {
         // try next

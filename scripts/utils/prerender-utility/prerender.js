@@ -17,6 +17,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { dirname, join, relative, sep } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import yaml from 'js-yaml';
+import { loadEnv } from 'vite';
+import { contentSecurityPolicy, NONCE_PLACEHOLDER, PERMISSIONS_POLICY } from '../../lib/csp.js';
 import { buildRouteList, buildRoutePages } from '../../lib/route-sources.js';
 import { readSite, SITE_FILE } from '../../lib/site.js';
 
@@ -44,6 +46,7 @@ const MANIFEST_DIR = join(DIST_DIR, '.vite');
  * @property {string[]} unlisted_routes
  * @property {import('../../lib/site.js').Redirect[]} redirects
  * @property {string[]} preload_fonts
+ * @property {string} content_security_policy  With the nonce left as lib/csp.js names it.
  */
 
 /**
@@ -91,6 +94,9 @@ function loadConfig() {
     unlisted_routes: site.unlistedRoutes,
     redirects: site.redirects,
     preload_fonts: own.preload_fonts ?? [],
+    // A source the site names by a variable is read from the variables the
+    // client build was given (vite build runs in the production mode).
+    content_security_policy: contentSecurityPolicy(site.contentSecurityPolicy, loadEnv('production', PROJECT_ROOT, 'VITE_')),
     routes,
   };
 }
@@ -241,8 +247,9 @@ async function prerenderRoute(render, shell, files, fonts, route, locale, theme,
     const inHead = [
       ...(rendered.head ? headMarkup(rendered.head) : []),
       ...fonts,
-      ...(links?.scripts ?? []).map((file) => `<link rel="modulepreload" as="script" crossorigin href="/${file}">`),
-      ...(links?.styles ?? []).map((file) => `<link rel="stylesheet" crossorigin href="/${file}">`),
+      // The nonce of the response goes where the client build writes it too.
+      ...(links?.scripts ?? []).map((file) => `<link rel="modulepreload" as="script" crossorigin href="/${file}" nonce="${NONCE_PLACEHOLDER}">`),
+      ...(links?.styles ?? []).map((file) => `<link rel="stylesheet" crossorigin href="/${file}" nonce="${NONCE_PLACEHOLDER}">`),
     ];
     // data-route: the address this document was rendered from. The not-found
     // document is served for other addresses, and the application's first
@@ -284,6 +291,11 @@ async function prerenderAll(config) {
   // not written into it (lib/shell.js) would stand in all of them by its name.
   const unwritten = shell.match(/%SITE_\w+%/g);
   if (unwritten) throw new Error(`dist/index.html asks for ${unwritten.join(', ')}: the build did not write the site's values into it`);
+  // A script of the shell without the place of the nonce would be refused in
+  // every document (html.cspNonce in base/vite.config.ts).
+  const scripts = shell.match(/<script\b[^>]*\ssrc=[^>]*>/g) ?? [];
+  const unplaced = scripts.filter((tag) => !tag.includes(` nonce="${NONCE_PLACEHOLDER}"`));
+  if (scripts.length === 0 || unplaced.length > 0) throw new Error(`dist/index.html: ${unplaced.length || 'no'} script(s) of the client build carry no nonce placeholder: the build did not write it (html.cspNonce)`);
 
   const files = collectPageFiles(config);
   const fonts = fontLinks(config);
@@ -339,7 +351,10 @@ function generateWorker(config) {
     .replace('__DEFAULT_THEME__', `'${config.default_theme}'`)
     .replace('__ROUTES__', JSON.stringify(config.routes))
     .replace('__REDIRECTS__', JSON.stringify(config.redirects))
-    .replace('__NOT_FOUND_ROUTE__', `'${config.not_found_route}'`);
+    .replace('__NOT_FOUND_ROUTE__', `'${config.not_found_route}'`)
+    .replace('__CONTENT_SECURITY_POLICY__', () => JSON.stringify(config.content_security_policy))
+    .replace('__PERMISSIONS_POLICY__', () => JSON.stringify(PERMISSIONS_POLICY))
+    .replace('__NONCE_PLACEHOLDER__', () => JSON.stringify(NONCE_PLACEHOLDER));
 
   writeFileSync(join(DIST_DIR, '_worker.js'), workerCode, 'utf-8');
   log.info(`CF Worker built (locales: ${config.locales.join(', ')}, themes: ${config.themes.join(', ')}, routes: ${config.routes.length})`);
