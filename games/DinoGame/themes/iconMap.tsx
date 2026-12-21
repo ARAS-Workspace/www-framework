@@ -2,6 +2,10 @@ import {
   BareMetalServer,
   WarningAlt,
   Cloud as CloudIcon,
+  CloudDataOps,
+  Document,
+  Roadmap,
+  Rocket,
   Running,
   TrafficCone,
   Construction,
@@ -31,6 +35,12 @@ const ERROR_ICONS: ThemeIcons = {
   clouds: [CloudIcon, CloudIcon, CloudIcon],
 };
 
+const CONSULTANCY_ICONS: ThemeIcons = {
+  dino: Running,
+  obstacles: [Document, WarningAlt, Roadmap],
+  clouds: [Rocket, CloudIcon, CloudDataOps],
+};
+
 const DPI_ICONS: ThemeIcons = {
   dino: Running,
   obstacles: [Firewall, ViewFilled, WarningHex],
@@ -57,6 +67,8 @@ const UNDER_CONSTRUCTION_ICONS: ThemeIcons = {
 
 export function getThemeIcons(theme: ThemeName): ThemeIcons {
   switch (theme) {
+    case 'consultancy':
+      return CONSULTANCY_ICONS;
     case 'dpi':
       return DPI_ICONS;
     case 'dpi-mac':
