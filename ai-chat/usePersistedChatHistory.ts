@@ -147,8 +147,9 @@ const isHistoryItem = (item: unknown): boolean => {
  * transcript is much the larger of the two: quota runs out on that one first.
  * Leaving the smaller one behind would persist a conversation whose visible
  * half is a turn shorter than the half the worker is shown, and the gap would
- * widen with every later turn. Dropping both is the safe outcome — the session
- * itself carries on from the refs, it simply will not survive a reload.
+ * widen with every later turn. Dropping all three is the safe outcome — the
+ * session itself carries on from the refs, it simply will not survive a
+ * reload.
  *
  * The loader does not catch a half-write on its own: it checks each key's shape
  * independently and starts clean when either is unreadable, but two well-formed

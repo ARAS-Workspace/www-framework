@@ -303,9 +303,9 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
   }, [isClient, configured, sessionToken, theme, openSession, t.errors.turnstile]);
 
   // Hand the session back before the worker refuses it. Without this the only
-  // thing that discovers the hour is up is a real message, which is then spent
-  // on a 401 — the visitor loses what they typed to learn that they have to
-  // solve the challenge again.
+  // thing that discovers the session is over is a real message, which is then
+  // spent on a 401 — the visitor loses what they typed to learn that they have
+  // to solve the challenge again.
   useEffect(() => {
     if (sessionToken === null) return;
 
