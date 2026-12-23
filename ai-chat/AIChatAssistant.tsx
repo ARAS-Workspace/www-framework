@@ -54,9 +54,10 @@ const CARBON_THEME: Record<AppTheme, CarbonTheme> = {
  *    unless that token expires — messages themselves carry no challenge.
  * 2. **Byte-exact history.** The worker hash-chains every turn, so the
  *    assistant text stored locally must equal the concatenation of the
- *    streamed deltas exactly. A turn is stored only once it completes, and an
- *    interrupted one enters neither the local transcript nor the chain — what
- *    it did spend is still recorded, by the gateway the worker calls through.
+ *    streamed deltas exactly. A turn is stored only once it completes. One
+ *    that was interrupted, or that the model did not finish, enters neither
+ *    the local transcript nor the chain — what it did spend is still
+ *    recorded, by the gateway the worker calls through.
  * 3. **Client-only.** Carbon AI Chat has no SSR path, so the whole thing sits
  *    behind `useIsClient` with a skeleton in the prerendered HTML.
  */
@@ -525,6 +526,10 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
         // integrity chain. Transport EOF proves nothing on its own, so this is
         // what separates a finished turn from a connection that simply ended.
         let completed = false;
+        // Sent in place of `done` when the model stopped short of a whole
+        // answer: its length, a refusal, or another stop. The worker did not
+        // record the turn, and the event carries the sentence for the visitor.
+        let stopped: { reason: string; message: string } | null = null;
 
         for (;;) {
           const { done, value } = await reader.read();
@@ -562,6 +567,8 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
               });
             } else if (event === 'done') {
               completed = true;
+            } else if (event === 'incomplete') {
+              stopped = data as { reason: string; message: string };
             } else if (event === 'error') {
               // A refusal can arrive here rather than as a status: the worker
               // opens the SSE response before it calls the model, so anything
@@ -579,6 +586,45 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
         if (streamError !== null) {
           await fail(streamError);
           if (streamHalts) setHalted(true);
+          return;
+        }
+
+        if (stopped !== null) {
+          // What streamed stays on screen, marked as stopped, with the
+          // worker's sentence under it, and the composer stays open. The turn
+          // is not stored: the worker did not write it to the chain, so the
+          // next message goes on from the last turn on record, and a history
+          // that carried this one would be refused as a forgery. A reload
+          // takes it off the screen, as it does an answer the visitor stopped.
+          const shown =
+            streamed.length > 0
+              ? [
+                  {
+                    response_type: MessageResponseTypes.TEXT,
+                    text: streamed,
+                    streaming_metadata: { id: itemId, stream_stopped: true },
+                  },
+                ]
+              : [];
+          for (const item of shown) {
+            await instance.messaging.addMessageChunk({
+              streaming_metadata: { response_id: responseId },
+              complete_item: item,
+            });
+          }
+          await instance.messaging.addMessageChunk({
+            final_response: {
+              id: responseId,
+              request_id: request.id,
+              thread_id: request.thread_id,
+              output: {
+                generic: [
+                  ...shown,
+                  { response_type: MessageResponseTypes.INLINE_ERROR, text: stopped.message },
+                ],
+              },
+            },
+          });
           return;
         }
 
