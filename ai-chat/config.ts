@@ -32,6 +32,7 @@ export const TURNSTILE_SITE_KEY: string = import.meta.env
 export const AI_WORKER_ROUTES = {
   session: '/api/v1/session',
   chat: '/api/v1/chat',
+  conversation: '/api/v1/conversation',
 } as const;
 
 /**

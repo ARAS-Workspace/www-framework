@@ -147,8 +147,15 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
   const { theme } = useTheme();
   const t = useLang(lang);
 
-  const { readHistoryItems, readApiContext, addTurn, clearHistory, isLoaded } =
-    usePersistedChatHistory(storageKey);
+  const {
+    readHistoryItems,
+    readApiContext,
+    readConversationKey,
+    holdConversationKey,
+    addTurn,
+    clearHistory,
+    isLoaded,
+  } = usePersistedChatHistory(storageKey);
 
   // Seeded from the module-scoped session so that remounting this component —
   // which happens whenever the visitor switches language, because the MDX body
@@ -437,6 +444,37 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
       };
 
       try {
+        // The conversation's key, asked for before its first message. The
+        // worker starts the conversation's chain from it and refuses a message
+        // that does not carry it, so every message of the conversation sends
+        // the same key. "New conversation" clears it, and the next message asks
+        // for another.
+        let conversation = readConversationKey();
+        if (conversation === null) {
+          const keyUrl = `${AI_WORKER_ENDPOINT}${AI_WORKER_ROUTES.conversation}?locale=${localeRef.current}`;
+          const issued = await fetch(keyUrl, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}` },
+            signal: turn.signal,
+          });
+          if (!issued.ok) {
+            const body = (await issued.json().catch(() => ({}))) as WorkerErrorBody;
+            if (issued.status === 401) {
+              endSession(t.errors.sessionExpired);
+              return;
+            }
+            await fail(body.error?.message ?? t.errors.generic);
+            return;
+          }
+          const { key } = (await issued.json()) as { key?: unknown };
+          if (typeof key !== 'string' || key === '') {
+            await fail(t.errors.generic);
+            return;
+          }
+          conversation = key;
+          holdConversationKey(key);
+        }
+
         // The locale rides on the query string as well as in the body. The
         // worker refuses an over-length conversation before it reads the body,
         // and that refusal is shown to the visitor, so it needs a locale it can
@@ -445,7 +483,7 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
         const response = await fetch(chatUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ messages, locale: localeRef.current }),
+          body: JSON.stringify({ conversation, messages, locale: localeRef.current }),
           signal: turn.signal,
         });
 
@@ -645,7 +683,9 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
     [
       addTurn,
       endSession,
+      holdConversationKey,
       readApiContext,
+      readConversationKey,
       t.errors.generic,
       t.errors.incomplete,
       t.errors.network,

@@ -29,18 +29,27 @@ import type { HistoryItem } from '@carbon/ai-chat';
  * so state bought nothing but a re-render on every completed turn, and a
  * write-during-render to keep a ref in step with it. The callbacks below are
  * registered once and read whatever is current when they run.
+ *
+ * Beside the two copies sits the conversation's key: the worker issues it
+ * before the first message, starts the conversation's chain from it, and
+ * refuses a message that does not carry it. There is one slot, and each
+ * conversation fills it with its own key. It is held in memory once issued and
+ * stored with the first turn that completes, so the three entries are always
+ * written together.
  */
 
-/** The names of the two entries the copies are stored in (see `storageNames`). */
+/** The names of the three entries the conversation is stored in (see `storageNames`). */
 interface StorageNames {
   historyKey: string;
   apiKey: string;
+  conversationKey: string;
 }
 
 /**
- * The two entries, named from what the page gives the chat as `storageKey`:
- * `<storageKey>-history-items` holds the transcript and
- * `<storageKey>-api-context` the conversation as the worker sees it. This
+ * The three entries, named from what the page gives the chat as `storageKey`:
+ * `<storageKey>-history-items` holds the transcript,
+ * `<storageKey>-api-context` the conversation as the worker sees it and
+ * `<storageKey>-conversation` the key the worker issued for it. This
  * module holds no name of its own, because the name says whose site the
  * conversation belongs to. A site that changes it leaves every stored
  * conversation behind under the old one.
@@ -55,7 +64,11 @@ function storageNames(storageKey: string): StorageNames {
       'AIChatAssistant: storageKey is empty. The page that draws the chat names its stored history.'
     );
   }
-  return { historyKey: `${storageKey}-history-items`, apiKey: `${storageKey}-api-context` };
+  return {
+    historyKey: `${storageKey}-history-items`,
+    apiKey: `${storageKey}-api-context`,
+    conversationKey: `${storageKey}-conversation`,
+  };
 }
 
 /** Worker-side message shape. */
@@ -69,9 +82,13 @@ interface UsePersistedChatHistoryReturn {
   readHistoryItems: () => HistoryItem[];
   /** Conversation as the worker sees it — always current, never stale. */
   readApiContext: () => ApiMessage[];
-  /** Append one turn to both copies. */
+  /** The key the worker issued for this conversation, or null before its first message. */
+  readConversationKey: () => string | null;
+  /** Hold a key the worker just issued. It is stored with the first turn that completes. */
+  holdConversationKey: (key: string) => void;
+  /** Append one turn to both copies, and store the key beside them. */
   addTurn: (items: HistoryItem[], messages: ApiMessage[]) => void;
-  /** Wipe both copies. Only the visitor triggers this, via "New conversation". */
+  /** Wipe both copies and the key. Only the visitor triggers this, via "New conversation". */
   clearHistory: () => void;
   /** True once localStorage has been read (Carbon needs history up front). */
   isLoaded: boolean;
@@ -90,6 +107,16 @@ function readJson<T>(key: string, isValid: (item: unknown) => boolean): T[] | nu
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed) || !parsed.every(isValid)) return null;
     return parsed as T[];
+  } catch {
+    return null;
+  }
+}
+
+/** Read the stored key: any text the worker issued, or null when there is none. */
+function readKey(key: string): string | null {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? raw : null;
   } catch {
     return null;
   }
@@ -114,7 +141,7 @@ const isHistoryItem = (item: unknown): boolean => {
 };
 
 /**
- * Write both copies, or neither.
+ * Write both copies and the key, or none of them.
  *
  * They are written together because they describe the same turns, and the
  * transcript is much the larger of the two: quota runs out on that one first.
@@ -128,17 +155,22 @@ const isHistoryItem = (item: unknown): boolean => {
  * arrays of different lengths look valid to it. Keeping the pair honest is this
  * function's job, not the loader's.
  *
+ * The key goes with them. Copies stored without it could not be continued: the
+ * worker hashes a conversation from its key, and a new key starts another one.
+ *
  * Both copies are rewritten in full from this tab's refs, so a second tab is
  * outside what this can hold together: starting a new conversation in one tab
  * is undone by the next turn completing in the other. The widget is built for
  * one tab at a time.
  */
-function writePair(names: StorageNames, context: ApiMessage[], items: HistoryItem[]): void {
+function writeConversation(names: StorageNames, key: string, context: ApiMessage[], items: HistoryItem[]): void {
   try {
+    localStorage.setItem(names.conversationKey, key);
     localStorage.setItem(names.apiKey, JSON.stringify(context));
     localStorage.setItem(names.historyKey, JSON.stringify(items));
   } catch {
     try {
+      localStorage.removeItem(names.conversationKey);
       localStorage.removeItem(names.apiKey);
       localStorage.removeItem(names.historyKey);
     } catch {
@@ -155,20 +187,25 @@ function writePair(names: StorageNames, context: ApiMessage[], items: HistoryIte
 export const usePersistedChatHistory = (storageKey: string): UsePersistedChatHistoryReturn => {
   // Two plain texts, so that the effect and the callbacks below can name what
   // they depend on and are still registered once.
-  const { historyKey, apiKey } = storageNames(storageKey);
+  const { historyKey, apiKey, conversationKey } = storageNames(storageKey);
   // Only `isLoaded` is state: it gates the first render, everything else is
   // read through a callback that must see the newest value, not a rendered one.
   const [isLoaded, setIsLoaded] = useState(false);
   const historyItems = useRef<HistoryItem[]>([]);
   const apiContext = useRef<ApiMessage[]>([]);
+  const conversation = useRef<string | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
     const storedHistory = readJson<HistoryItem>(historyKey, isHistoryItem);
     const storedContext = readJson<ApiMessage>(apiKey, isApiMessage);
+    const storedKey = readKey(conversationKey);
 
-    if (storedHistory === null || storedContext === null) {
+    // A conversation stored without its key is dropped like a corrupt one: it
+    // was written before the worker issued keys, and the worker would refuse
+    // every message that continued it.
+    if (storedHistory === null || storedContext === null || storedKey === null) {
       // Corrupt or partially written — start clean rather than half-restored,
       // which would desync the transcript from the worker's chain. Guarded
       // because reading storage can succeed where writing throws: a browser
@@ -177,44 +214,65 @@ export const usePersistedChatHistory = (storageKey: string): UsePersistedChatHis
       try {
         localStorage.removeItem(historyKey);
         localStorage.removeItem(apiKey);
+        localStorage.removeItem(conversationKey);
       } catch {
         // Nothing to clean up; the refs already start empty.
       }
     } else {
       historyItems.current = storedHistory;
       apiContext.current = storedContext;
+      conversation.current = storedKey;
     }
 
     setIsLoaded(true);
-  }, [historyKey, apiKey]);
+  }, [historyKey, apiKey, conversationKey]);
 
   const readHistoryItems = useCallback((): HistoryItem[] => historyItems.current, []);
 
   const readApiContext = useCallback((): ApiMessage[] => apiContext.current, []);
 
+  const readConversationKey = useCallback((): string | null => conversation.current, []);
+
+  const holdConversationKey = useCallback((key: string): void => {
+    conversation.current = key;
+  }, []);
+
   const addTurn = useCallback((items: HistoryItem[], messages: ApiMessage[]): void => {
     // Neither copy needs a cap of its own: the worker refuses a conversation
     // once the replayed context passes the size it accepts, and that refusal is
     // what ends it.
+    // A turn completes only after a message that carried the key, so the key
+    // is held by the time one arrives here. A turn without one would join a
+    // conversation the worker cannot continue: it is left out of both copies.
+    if (conversation.current === null) return;
     apiContext.current = [...apiContext.current, ...messages];
     historyItems.current = [...historyItems.current, ...items];
-    writePair({ historyKey, apiKey }, apiContext.current, historyItems.current);
-  }, [historyKey, apiKey]);
+    writeConversation(
+      { historyKey, apiKey, conversationKey },
+      conversation.current,
+      apiContext.current,
+      historyItems.current
+    );
+  }, [historyKey, apiKey, conversationKey]);
 
   const clearHistory = useCallback((): void => {
     apiContext.current = [];
     historyItems.current = [];
+    conversation.current = null;
     try {
       localStorage.removeItem(historyKey);
       localStorage.removeItem(apiKey);
+      localStorage.removeItem(conversationKey);
     } catch {
       // Nothing to clean up.
     }
-  }, [historyKey, apiKey]);
+  }, [historyKey, apiKey, conversationKey]);
 
   return {
     readHistoryItems,
     readApiContext,
+    readConversationKey,
+    holdConversationKey,
     addTurn,
     clearHistory,
     isLoaded,
