@@ -1,5 +1,5 @@
-import { useLayoutEffect } from 'react';
-import { Outlet, ScrollRestoration, type Location, type RouteObject } from 'react-router-dom';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { Outlet, ScrollRestoration, useLocation, type Location, type RouteObject } from 'react-router-dom';
 
 /** Where the router keeps the positions in sessionStorage. */
 const POSITIONS = 'react-router-scroll-positions';
@@ -16,6 +16,22 @@ const LOADED = 'default';
 const positionKey = (location: Pick<Location, 'key' | 'pathname' | 'search'>): string =>
   location.key === LOADED ? `${location.pathname}${location.search}` : location.key;
 
+/** The element the app is drawn into (index.html). */
+const APP = 'root';
+
+/** Out of sight, and still read out by a screen reader. */
+const UNSEEN: CSSProperties = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  margin: -1,
+  padding: 0,
+  overflow: 'hidden',
+  clip: 'rect(0 0 0 0)',
+  whiteSpace: 'nowrap',
+  border: 0,
+};
+
 /**
  * The root of every site's route table: what holds for a move between any two
  * pages, whichever layouts they stand in.
@@ -29,8 +45,21 @@ const positionKey = (location: Pick<Location, 'key' | 'pathname' | 'search'>): s
  * reload, or a return to the document through the browser's history, the
  * browser puts the page back where it was left. Where it has not, the place
  * kept for the entry is taken.
+ *
+ * A move ends the way a loaded page begins. The keyboard goes on from the top
+ * of the document: the focus is taken to the element the app is drawn into,
+ * so the first Tab reaches the link that skips to the content. A link that
+ * stays drawn across a move (a footer's) would keep the focus at the foot of
+ * the new page. And the new page's title is said, in a line out of sight: a
+ * browser reads out the title of a document it loads and says nothing of a
+ * title that changes under it. At the first load the line stays empty.
  */
 const Root = () => {
+  const { pathname } = useLocation();
+  const shown = useRef(pathname);
+  const moved = useRef(false);
+  const [told, setTold] = useState('');
+
   useLayoutEffect(() => {
     const [load] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
     if (!load || (load.type !== 'reload' && load.type !== 'back_forward') || window.scrollY !== 0) return;
@@ -45,9 +74,33 @@ const Root = () => {
     }
   }, []);
 
+  useEffect(() => {
+    if (shown.current === pathname) return;
+    shown.current = pathname;
+    moved.current = true;
+    const app = document.getElementById(APP);
+    if (!app) return;
+    app.tabIndex = -1;
+    app.style.outline = 'none';
+    app.focus({ preventScroll: true });
+  }, [pathname]);
+
+  // The page a move led to writes its title when it is drawn, which may be
+  // after the move (its code is loaded first): the head is watched for it.
+  useEffect(() => {
+    const titles = new MutationObserver(() => {
+      if (moved.current) setTold(document.title);
+    });
+    titles.observe(document.head, { childList: true, subtree: true, characterData: true });
+    return () => titles.disconnect();
+  }, []);
+
   return (
     <>
       <ScrollRestoration getKey={positionKey} storageKey={POSITIONS} />
+      <div role="status" aria-live="polite" aria-atomic="true" style={UNSEEN}>
+        {told}
+      </div>
       <Outlet />
     </>
   );
