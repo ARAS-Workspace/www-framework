@@ -1,7 +1,31 @@
+import type { MouseEvent } from 'react';
 import { CodeSnippet } from '@carbon/react';
+import { useLinkNavigation } from '@shared/lib/useLinkNavigation';
 import { CodeHighlight } from '../CodeHighlight';
 import { SimpleTable } from '../SimpleTable';
 import { Figure } from '../Figure';
+
+/**
+ * A link of a page's text. Another site (http, https) opens in a new tab. An
+ * address of this site is taken over in place by the router
+ * (useLinkNavigation), the rest stays the browser's.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function MDXLink(props: any) {
+  const go = useLinkNavigation();
+  if (/^https?:\/\//.test(props.href ?? '')) {
+    return <a {...props} target="_blank" rel="noopener noreferrer" />;
+  }
+  return (
+    <a
+      {...props}
+      onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+        props.onClick?.(event);
+        go(event, props.href);
+      }}
+    />
+  );
+}
 
 // noinspection JSUnusedGlobalSymbols
 export const components = {
@@ -10,15 +34,8 @@ export const components = {
   // Bare markdown images (![]()) load lazily; Figure.scss keeps them responsive.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   img: (props: any) => <img {...props} loading="lazy" decoding="async" alt={props.alt ?? ''} />,
-  // Absolute (http/https) links point off-site (e.g. source on GitHub), so they
-  // open in a new tab; relative links stay in-app.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  a: (props: any) =>
-    /^https?:\/\//.test(props.href ?? '') ? (
-      <a {...props} target="_blank" rel="noopener noreferrer" />
-    ) : (
-      <a {...props} />
-    ),
+  // Off-site links open in a new tab, the site's own are taken over in place.
+  a: MDXLink,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   pre: (props: any) => {
     const code = props.children;
