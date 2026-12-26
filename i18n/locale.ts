@@ -5,7 +5,8 @@ import languages from './languages.json';
  * file, languages.json beside this one: a key of it is a language, and under
  * the key stands what the language says of itself. The type is read off
  * those keys. Every lang folder holds one file for each of them, and a site
- * is served in all of them: it names its default one to LocaleProvider.
+ * is served in all of them, each under its own name: the address of a page
+ * in a language is the page's route under the language's name (/en/company).
  */
 export type Locale = keyof typeof languages;
 
@@ -16,13 +17,25 @@ export type Locale = keyof typeof languages;
 export const isLocale = (name: string): name is Locale => Object.hasOwn(languages, name);
 
 /**
- * The languages in the order a site lists them: its default one first, then
- * the others as the file names them. The build tools list them by the same
- * rule (tools/scripts/lib/site.js).
+ * The languages in the order they are listed wherever a site lists them: as
+ * the file names them. The build tools list them by the same rule
+ * (tools/scripts/lib/site.js).
  */
-export const localesLedBy = (first: Locale): readonly Locale[] => [
-  first,
-  ...Object.keys(languages)
-    .filter(isLocale)
-    .filter((name) => name !== first),
-];
+export const LOCALES: readonly Locale[] = Object.keys(languages).filter(isLocale);
+
+/**
+ * The address of a page in a language, from the root of the site: its route
+ * under the language's name. The build tools write it by the same rule.
+ */
+export const addressIn = (locale: Locale, route: string): string => (route === '/' ? `/${locale}` : `/${locale}${route}`);
+
+/**
+ * The language a path names, and the route that follows it. The name is the
+ * first part of the path, read without regard to letter case, as the worker
+ * reads it. A path that names no language has none, and is its own route.
+ */
+export const languageOfPath = (pathname: string): { locale: Locale | null; route: string } => {
+  const [, first = '', ...rest] = pathname.split('/');
+  const name = first.toLowerCase();
+  return isLocale(name) ? { locale: name, route: `/${rest.join('/')}` } : { locale: null, route: pathname };
+};

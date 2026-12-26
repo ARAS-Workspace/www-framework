@@ -43,12 +43,12 @@ export interface BlogPostProps {
 }
 
 const BlogPost: React.FC<BlogPostProps> = ({ meta, body: Body, schemas, timeZone }) => {
-  const { locale, defaultLocale } = useLocale();
+  const { locale } = useLocale();
   const navigate = useNavigate();
   const site = useSiteConfig(locale);
   const s = useLang(lang);
-  // A post that is not translated shows what it says in the site's default language.
-  const seo = meta.seo[locale] ?? meta.seo[defaultLocale];
+  // A post is written in every language of the site: the build stops on one that is not.
+  const seo = meta.seo[locale];
 
   // Posts are attributed to the site owner unless the byline says otherwise.
   const author = meta.author ?? site.author.name;

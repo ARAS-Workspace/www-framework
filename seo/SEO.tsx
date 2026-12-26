@@ -3,7 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { resolveSiteConfig, useSeoConfig } from './seoConfig';
 import { generateTitle, generateUrl, generateImageUrl } from './seo-utils';
 import { createSchemaContext, resolveSchemas, type Schema } from './schema';
-import { useLocale, type Locale } from '@shared/i18n';
+import { addressIn, useLocale, type Locale } from '@shared/i18n';
 import { useHead } from './useHead';
 
 export interface SEOProps {
@@ -32,21 +32,23 @@ const SEO: React.FC<SEOProps> = ({
   const siteConfig = resolveSiteConfig(seoConfig, locale);
   const finalDescription = description || siteConfig.description;
   const fullTitle = generateTitle(siteConfig, title);
-  // The router's address: the same in the server render and in the browser.
+  // The router's route: the same in the server render and in the browser,
+  // and without the language, which the router was started under. A slash
+  // at its end is not part of it.
   const { pathname } = useLocation();
-  const currentPath = path || pathname;
-  const fullUrl = generateUrl(siteConfig, currentPath);
+  const asked = path || pathname;
+  const route = asked.length > 1 ? asked.replace(/\/+$/, '') : asked;
   const fullImage = generateImageUrl(siteConfig, image);
   const robotsContent = noIndex ? 'noindex, nofollow' : 'index, follow';
 
-  // The bare URL serves the default locale; other locales live behind
-  // `?locale=` (the Worker negotiates). Canonical and hreflang below must
+  // A page has one address in each language: its route under the language's
+  // name, where the worker serves it. Canonical and hreflang below must
   // agree with that contract — and with the sitemap's alternates.
   //
-  // Each locale variant is canonical to ITSELF: the default locale to the
-  // bare URL, others to their `?locale=` URL. A TR page whose canonical
-  // pointed at the bare (EN) URL would tell Google to drop the TR variant.
-  const localeUrl = (l: Locale) => (l === defaultLocale ? fullUrl : `${fullUrl}?locale=${l}`);
+  // Each language is canonical to ITSELF: a Turkish page whose canonical
+  // pointed at the English address would tell Google to drop the Turkish
+  // one. x-default is the language an address that names none is sent to.
+  const localeUrl = (l: Locale) => generateUrl(siteConfig, addressIn(l, route));
   const canonicalUrl = localeUrl(locale);
   const altOgLocales = locales.filter((l) => l !== locale).map((l) => seoConfig[l].locale);
 
@@ -87,8 +89,8 @@ const SEO: React.FC<SEOProps> = ({
     // hreflang pair + x-default — identical on every locale variant, and
     // each href matches that variant's own canonical (sitemap agrees).
     ...locales.map((l) => ({ rel: 'alternate', href: localeUrl(l), hrefLang: l })),
-    { rel: 'alternate', href: fullUrl, hrefLang: 'x-default' },
-  ]), [canonicalUrl, fullUrl, locale, locales, defaultLocale, noIndex]);
+    { rel: 'alternate', href: localeUrl(defaultLocale), hrefLang: 'x-default' },
+  ]), [canonicalUrl, siteConfig.url, route, locales, defaultLocale, noIndex]);
 
   useHead({
     title: fullTitle,

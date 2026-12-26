@@ -1,6 +1,6 @@
 import type { MouseEvent } from 'react';
 import { CodeSnippet } from '@carbon/react';
-import { useLinkNavigation } from '@shared/lib/useLinkNavigation';
+import { useLinkNavigation, useSiteHref } from '@shared/lib/useLinkNavigation';
 import { CodeHighlight } from '../CodeHighlight';
 import { SimpleTable } from '../SimpleTable';
 import { Figure } from '../Figure';
@@ -8,17 +8,21 @@ import { Figure } from '../Figure';
 /**
  * A link of a page's text. Another site (http, https) opens in a new tab. An
  * address of this site is taken over in place by the router
- * (useLinkNavigation), the rest stays the browser's.
+ * (useLinkNavigation), the rest stays the browser's. The text names a page by
+ * its route, and the link is drawn under the language of the document
+ * (useSiteHref).
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function MDXLink(props: any) {
+export function MDXLink(props: any) {
   const go = useLinkNavigation();
+  const drawn = useSiteHref();
   if (/^https?:\/\//.test(props.href ?? '')) {
     return <a {...props} target="_blank" rel="noopener noreferrer" />;
   }
   return (
     <a
       {...props}
+      href={typeof props.href === 'string' ? drawn(props.href) : props.href}
       onClick={(event: MouseEvent<HTMLAnchorElement>) => {
         props.onClick?.(event);
         go(event, props.href);

@@ -14,10 +14,12 @@
  * The worker session, held for as long as the page is open.
  *
  * It lives in module scope rather than component state for two reasons. The
- * chat is mounted from an MDX body that is swapped wholesale when the visitor
- * changes language, so component state would be discarded and a still-valid
- * session thrown away — the visitor would be asked to solve Turnstile again for
- * nothing. And the token has an expiry the UI has to act on, which is easier to
+ * chat is mounted from the body of a page, and is mounted anew each time the
+ * visitor comes back to that page within the site, so component state would
+ * be discarded and a still-valid session thrown away — the visitor would be
+ * asked to solve Turnstile again for nothing. (Another language is another
+ * document: the session ends with the one that is left, as it does on a
+ * reload.) And the token has an expiry the UI has to act on, which is easier to
  * reason about in one place than spread across renders.
  *
  * It is deliberately not written to storage: a bearer token that outlives the

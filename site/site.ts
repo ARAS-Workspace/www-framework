@@ -13,7 +13,7 @@ interface SiteValues {
 interface Site {
   /** The address the site is served at. */
   url: string;
-  /** The locale the bare address serves. */
+  /** The locale an address that names none is sent to. */
   defaultLocale: Locale;
   /** The two themes the switch goes between. The light one is what a first visit gets. */
   themes: ThemePair;

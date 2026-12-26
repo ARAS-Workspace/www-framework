@@ -1,78 +1,34 @@
-import React, { createContext, useContext, useState, useCallback, useMemo, ReactNode } from 'react';
-import { isLocale, localesLedBy, type Locale } from './locale';
+import React, { createContext, useContext, useMemo, ReactNode } from 'react';
+import { LOCALES, type Locale } from './locale';
 
 interface LocaleContextValue {
+  /** The language of the document. It does not change while the document is open: another language is another address. */
   locale: Locale;
-  changeLocale: (newLocale: Locale) => void;
-  /** The locales the site is served in: the languages of the module, the default one first. */
+  /** The locales the site is served in: the languages of the module, as its file names them. */
   locales: readonly Locale[];
-  /** The locale the bare address serves. */
+  /** The locale an address that names none is sent to. No page is drawn from it. */
   defaultLocale: Locale;
 }
 
 interface LocaleProviderProps {
   children: ReactNode;
-  /** The locale the bare address serves. The site is served in every language of the module. */
+  /**
+   * The language of the document, from where the application starts: the
+   * address names it, the server render is told it, and the browser reads it
+   * back from the document it adopts. Nothing else is asked: no cookie, no
+   * parameter and no setting of the browser has a part in it.
+   */
+  locale: Locale;
+  /** The locale an address that names none is sent to. The site is served in every language of the module. */
   defaultLocale: Locale;
-  /** The locale of the document, where one was rendered. */
-  initial?: string;
 }
 
 const LocaleContext = createContext<LocaleContextValue | undefined>(undefined);
 
-export const LocaleProvider: React.FC<LocaleProviderProps> = ({ children, defaultLocale, initial }) => {
-  const locales = useMemo(() => localesLedBy(defaultLocale), [defaultLocale]);
-  const [locale, setLocale] = useState<Locale>(() => {
-    // Every candidate below is attacker-supplied. It is held to the names of
-    // the module's own languages and never used as a key first:
-    // `?locale=constructor` names a property of every object, and no locale.
-
-    // The locale of the document: the server render names it, and the browser
-    // reads it back from the document it adopts.
-    if (initial && isLocale(initial)) return initial;
-
-    try {
-      // 1. URL parameter (an address may name its language, as in the worker)
-      const urlLocale = new URLSearchParams(window.location.search).get('locale');
-      if (urlLocale && isLocale(urlLocale)) return urlLocale;
-
-      // 2. Cookie (user explicit choice - persistent)
-      const cookieLocale = document.cookie.match(/preferred_locale=(\w+)/)?.[1];
-      if (cookieLocale && isLocale(cookieLocale)) return cookieLocale;
-
-      // 3. HTML lang attribute (server/worker decision)
-      const htmlLang = document.documentElement.getAttribute('lang');
-      if (htmlLang && isLocale(htmlLang)) return htmlLang;
-
-      // 4. Browser language fallback
-      const browserLang = navigator.language.split('-')[0];
-      if (isLocale(browserLang)) return browserLang;
-
-      // 5. Default
-      return defaultLocale;
-    } catch {
-      return defaultLocale;
-    }
-  });
-
+export const LocaleProvider: React.FC<LocaleProviderProps> = ({ children, locale, defaultLocale }) => {
   if (typeof document !== 'undefined') document.documentElement.lang = locale;
 
-  const changeLocale = useCallback((newLocale: Locale) => {
-    setLocale(newLocale);
-    document.documentElement.lang = newLocale;
-    try {
-      const maxAge = 60 * 60 * 24 * 365;
-      const secure = window.location.protocol === 'https:' ? '; Secure' : '';
-      document.cookie = `preferred_locale=${newLocale}; Path=/; Max-Age=${maxAge}; SameSite=Lax${secure}`;
-    } catch (error) {
-      console.warn('Failed to set cookie:', error);
-    }
-  }, []);
-
-  const value = useMemo(
-    () => ({ locale, changeLocale, locales, defaultLocale }),
-    [locale, changeLocale, locales, defaultLocale]
-  );
+  const value = useMemo(() => ({ locale, locales: LOCALES, defaultLocale }), [locale, defaultLocale]);
 
   return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
 };

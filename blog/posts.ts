@@ -17,10 +17,10 @@
  * A site reads its own posts from where it keeps them and calls
  * `createPostRegistry` once with what it read: every `meta.json` by its
  * path, and for each language the loaders of the bodies by their path (the
- * two shapes `import.meta.glob` gives). With them it names the language a
- * post falls back to. The path of a post ends in `<slug>/<file>`, and that
- * is all this module reads from it: it names no folder and no language of a
- * site.
+ * two shapes `import.meta.glob` gives). A post is drawn from the body of
+ * the language that is asked for, and from no other. The path of a post
+ * ends in `<slug>/<file>`, and that is all this module reads from it: it
+ * names no folder and no language of a site.
  */
 
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
@@ -60,14 +60,13 @@ export interface PostRegistry {
  * Build the registry of a site's posts.
  *
  * @param metaModules - Every post's `meta.json`, by the path of the file
- * @param bodyModules - For each language, the loaders of the MDX bodies
- * @param defaultLocale - The language a post falls back to where it has no
- *   body in the one that is asked for
+ * @param bodyModules - For each language, the loaders of the MDX bodies. A
+ *   post has a body in every language of the site (the build stops on one
+ *   that has not), and none is drawn from the body of another language
  */
 export const createPostRegistry = (
   metaModules: Record<string, BlogPostFile>,
-  bodyModules: Record<Locale, BodyLoaders>,
-  defaultLocale: Locale
+  bodyModules: Record<Locale, BodyLoaders>
 ): PostRegistry => {
   const posts: BlogPostMeta[] = Object.entries(metaModules)
     .map(([key, meta]) => ({ ...meta, slug: slugFromKey(key) }))
@@ -95,7 +94,7 @@ export const createPostRegistry = (
       const cached = bodyCache.get(cacheKey);
       if (cached) return cached;
 
-      const load = bodiesBySlug[locale]?.get(slug) ?? bodiesBySlug[defaultLocale]?.get(slug);
+      const load = bodiesBySlug[locale]?.get(slug);
       if (!load) return null;
 
       const Body = lazy(load as () => Promise<{ default: ComponentType }>);

@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import type { MouseEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useHref, useNavigate } from 'react-router-dom';
 
 /**
  * useLinkNavigation Hook
@@ -14,23 +14,56 @@ import { useNavigate } from 'react-router-dom';
  * it) goes on. A click on the link of the page already open adds nothing to
  * the history.
  *
- * Give the returned function the click and the link's href, from the link's
- * onClick. Where the page stands after the move is settled at the root of the
- * route table (base/entry/root.tsx).
+ * Give the returned function the click and the route the link leads to, from
+ * the link's onClick. The route is what the router is told, and it adds the
+ * language of the document itself. The href the link is drawn with is that
+ * route under the language (useSiteHref): the two are not the same text, and
+ * the function is given the route. Where the page stands after the move is
+ * settled at the root of the route table (base/entry/root.tsx).
  *
  * @example
  *   const go = useLinkNavigation();
- *   <a href="/contact" onClick={(event) => go(event, '/contact')}>…</a>
+ *   const drawn = useSiteHref();
+ *   <a href={drawn('/contact')} onClick={(event) => go(event, '/contact')}>…</a>
  */
 export function useLinkNavigation(): (event: MouseEvent<HTMLElement>, href: string | undefined) => void {
   const navigate = useNavigate();
+  const drawn = useSiteHref();
   return useCallback(
     (event: MouseEvent<HTMLElement>, href: string | undefined) => {
       if (!isPlainClickOnSite(event, href)) return;
       event.preventDefault();
-      navigate(href, { replace: isOpen(href) });
+      navigate(href, { replace: isOpen(drawn(href)) });
     },
-    [navigate],
+    [navigate, drawn],
+  );
+}
+
+/**
+ * The href a link to the site is drawn with. A page is served under the
+ * language of the document (/en/contact), and a link that is written out as
+ * a plain href says so itself: the server render and the prerendered page
+ * carry the address a reader, a crawler and a new tab can open. The router's
+ * own links (Link, navigate) add it without being told. A file of the site
+ * (a PDF, an image) has one address for every language, and is left as it
+ * is, as an address of another site or an anchor on the page is. An llms
+ * text is a file the browser opens itself, and stands under the language as
+ * the page it belongs to does (/en/llms-full.txt).
+ *
+ * The language is asked of the router, which was started under it
+ * (base/entry): nothing here knows which languages there are.
+ */
+export function useSiteHref(): <Route extends string | undefined>(route: Route) => Route | string {
+  const home = useHref('/');
+  return useCallback(
+    <Route extends string | undefined>(route: Route): Route | string => {
+      // A menu item may have no address of its own: it has none drawn either.
+      if (route === undefined || !route.startsWith('/') || route.startsWith('//')) return route;
+      if (isFile(route) && !isText(route)) return route;
+      const under = home === '/' ? '' : home.replace(/\/$/, '');
+      return route === '/' ? under || '/' : `${under}${route}`;
+    },
+    [home],
   );
 }
 
@@ -56,6 +89,11 @@ export function isPlainClickOnSite(event: MouseEvent<HTMLElement>, href: string 
  */
 function isFile(href: string): boolean {
   return /\.[a-z0-9]+$/i.test(href.split(/[?#]/)[0]);
+}
+
+/** An llms text of the site (/llms.txt, /llms-full.txt, a page's own): served under a language, as a page is. */
+function isText(href: string): boolean {
+  return /(^|\/)llms(-full)?\.txt$/.test(href.split(/[?#]/)[0]);
 }
 
 /** Whether the address is the one the tab shows now. */

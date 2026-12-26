@@ -109,11 +109,11 @@ type CarbonStrings = Pick<LanguagePack, keyof typeof en.carbon>;
 /**
  * Whether the conversation on screen can still be continued.
  *
- * Module scope, for the same reason the session is: switching language swaps
- * the MDX body around this component and remounts it. Held in component state,
- * a conversation the worker has already refused would come back with an open
- * composer, and the visitor would type into a wall they have already hit.
- * Starting a new conversation is what clears it.
+ * Module scope, for the same reason the session is: leaving the page for
+ * another one of the site and coming back mounts this component anew. Held
+ * in component state, a conversation the worker has already refused would
+ * come back with an open composer, and the visitor would type into a wall
+ * they have already hit. Starting a new conversation is what clears it.
  */
 let conversationHalted = false;
 
@@ -158,9 +158,10 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
     isLoaded,
   } = usePersistedChatHistory(storageKey);
 
-  // Seeded from the module-scoped session so that remounting this component —
-  // which happens whenever the visitor switches language, because the MDX body
-  // around it is swapped — does not throw away a session that is still good.
+  // Seeded from the module-scoped session so that mounting this component
+  // anew — which happens whenever the visitor leaves the page for another one
+  // of the site and comes back — does not throw away a session that is still
+  // good.
   const [sessionToken, setSessionToken] = useState<string | null>(() => readSession());
   const [gateError, setGateError] = useState<string | null>(null);
   // Set when the worker refuses on a state rather than a fault: the history no
@@ -176,8 +177,8 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
   const turnstileRef = useRef<HTMLDivElement>(null);
   const widgetId = useRef<string | null>(null);
   // The turn currently streaming, and whether this instance is still mounted.
-  // A locale switch swaps the MDX body around this component, so it can be
-  // taken down while a turn is in flight; without these the stream would keep
+  // A move to another page of the site takes this component down, and that
+  // can happen while a turn is in flight; without these the stream would keep
   // running and write storage that the newly mounted instance had already read.
   const turnAbort = useRef<AbortController | null>(null);
   const mounted = useRef(true);
