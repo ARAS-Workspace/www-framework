@@ -1,6 +1,6 @@
 import React, { Suspense } from 'react';
 import { Theme } from '@carbon/react';
-import { LocaleProvider } from '@shared/i18n';
+import { LocaleProvider, type Locale } from '@shared/i18n';
 import { ThemeProvider, useTheme } from '@shared/theme';
 import { LoadingSpinner } from '@shared/ui/LoadingSpinner';
 import { SeoProvider } from '@shared/seo';
@@ -11,10 +11,15 @@ interface AppProps {
   /** The router: the browser's own in the browser, a static one in the server render. */
   children: React.ReactNode;
   /**
-   * The locale and theme of the document. The server render names them, and
-   * the browser reads them back from the document it adopts.
+   * The locale of the document: the one its address names. The server render
+   * is told it with the address, and the browser reads it once, where the
+   * router is started under it (language.ts).
    */
-  locale?: string;
+  locale: Locale;
+  /**
+   * The theme of the document. The server render names it, and the browser
+   * reads it back from the document it adopts.
+   */
   theme?: string;
 }
 
@@ -33,7 +38,7 @@ const AppContent: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 const App: React.FC<AppProps> = ({ children, locale, theme }) => {
   return (
     <SeoProvider config={seoConfig}>
-      <LocaleProvider defaultLocale={site.defaultLocale} initial={locale}>
+      <LocaleProvider locale={locale} defaultLocale={site.defaultLocale}>
         <ThemeProvider themes={site.themes} initial={theme}>
           <AppContent>{children}</AppContent>
         </ThemeProvider>

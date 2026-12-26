@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { Outlet, ScrollRestoration, useLocation, type Location, type RouteObject } from 'react-router-dom';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { Outlet, ScrollRestoration, useHref, useLocation, type Location, type RouteObject } from 'react-router-dom';
+import { useAdoption } from '@shared/lib/useDocumentRoute';
 
 /** Where the router keeps the positions in sessionStorage. */
 const POSITIONS = 'react-router-scroll-positions';
@@ -11,10 +12,11 @@ const LOADED = 'default';
  * The name a history entry's position is kept under. An entry the router made
  * has a key of its own. The entry a document was loaded into has none, so it
  * is named by its address: two documents loaded into one tab do not take each
- * other's place.
+ * other's place. The address is the whole one, with the language the router
+ * was started under: the same page in two languages is two documents.
  */
-const positionKey = (location: Pick<Location, 'key' | 'pathname' | 'search'>): string =>
-  location.key === LOADED ? `${location.pathname}${location.search}` : location.key;
+const positionKey = (key: string, pathname: string, search: string): string =>
+  key === LOADED ? `${pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname}${search}` : key;
 
 /** The element the app is drawn into (index.html). */
 const APP = 'root';
@@ -55,7 +57,14 @@ const UNSEEN: CSSProperties = {
  * title that changes under it. At the first load the line stays empty.
  */
 const Root = () => {
+  // From the first commit on, the document is the application's: what was
+  // drawn from the route the document was rendered from follows the router.
+  useAdoption();
   const { pathname } = useLocation();
+  // What the router was started under (browser.tsx): it gives a location
+  // without it, and the address bar holds it.
+  const home = useHref('/');
+  const under = home === '/' ? '' : home.replace(/\/$/, '');
   const shown = useRef(pathname);
   const moved = useRef(false);
   const [told, setTold] = useState('');
@@ -67,7 +76,7 @@ const Root = () => {
       const kept: unknown = JSON.parse(sessionStorage.getItem(POSITIONS) ?? '{}');
       const state = window.history.state as { key?: string } | null;
       const { pathname, search } = window.location;
-      const y = (kept as Record<string, unknown>)[positionKey({ key: state?.key ?? LOADED, pathname, search })];
+      const y = (kept as Record<string, unknown>)[positionKey(state?.key ?? LOADED, pathname, search)];
       if (typeof y === 'number' && y > 0) window.scrollTo(0, y);
     } catch {
       // No storage, or nothing to read in it: the page stays where the browser put it.
@@ -95,9 +104,16 @@ const Root = () => {
     return () => titles.disconnect();
   }, []);
 
+  // One function for as long as the language stands: the router starts
+  // keeping positions anew each time it is handed another.
+  const nameOf = useCallback(
+    (location: Pick<Location, 'key' | 'pathname' | 'search'>) => positionKey(location.key, `${under}${location.pathname}`, location.search),
+    [under]
+  );
+
   return (
     <>
-      <ScrollRestoration getKey={positionKey} storageKey={POSITIONS} />
+      <ScrollRestoration getKey={nameOf} storageKey={POSITIONS} />
       <div role="status" aria-live="polite" aria-atomic="true" style={UNSEEN}>
         {told}
       </div>

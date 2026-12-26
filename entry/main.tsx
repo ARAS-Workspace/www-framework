@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 
 import App from './App';
 import AppRouter from './browser';
+import { documentLanguage } from './language';
 
 // What the site does once of its own: its style sheets, Carbon's with the
 // component styles it renders and the one for print, and its lines on the
@@ -21,14 +22,14 @@ if (!rootElement) {
 
 // A document rendered at build time is adopted as it stands, in the locale
 // and theme it was written in. An empty root (the development server) is
-// rendered from scratch.
+// rendered from scratch, in the language its address names (language.ts).
 const rendered = rootElement.hasChildNodes();
 const html = document.documentElement;
 
 const app = (
   <StrictMode>
     <App
-      locale={rendered ? html.lang : undefined}
+      locale={documentLanguage()}
       theme={rendered ? (html.getAttribute('data-carbon-theme') ?? undefined) : undefined}
     >
       <AppRouter />
