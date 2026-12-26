@@ -15,8 +15,8 @@ import { useLang } from '@shared/i18n';
 import { isLightTheme } from '@shared/theme';
 import { useIsClient } from '@shared/lib/useIsClient';
 import { LoadingSpinner } from '@shared/ui/LoadingSpinner';
-import en from './lang/en.json';
-import tr from './lang/tr.json';
+import en from './lang.en.json';
+import tr from './lang.tr.json';
 import './Mermaid.scss';
 
 // The text of the diagram block: one file for each language, read through useLang.

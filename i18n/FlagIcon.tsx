@@ -6,8 +6,8 @@ import type { Locale } from './locale';
 // useLang. A flag stands for its language: the text that takes the place of
 // the picture is that name.
 import languages from './languages.json';
-import en from './flags/en.svg?no-inline';
-import tr from './flags/tr.svg?no-inline';
+import en from './flag.en.svg?no-inline';
+import tr from './flag.tr.svg?no-inline';
 
 /** The flag of each language. A language without one does not pass the type check. */
 const flags: Record<Locale, string> = { en, tr };

@@ -22,8 +22,8 @@ import { LoadingSpinner } from '@shared/ui/LoadingSpinner';
 import { toISO } from '@shared/lib/date-helpers';
 import { formatBlogDate } from '../blog-helpers';
 import { coverPath, type BlogPostMeta } from '../blog-types';
-import en from './lang/en.json';
-import tr from './lang/tr.json';
+import en from './lang.en.json';
+import tr from './lang.tr.json';
 import './BlogPost.scss';
 
 // The text of the post's frame: one file for each language, read through useLang.

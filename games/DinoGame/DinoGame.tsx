@@ -7,8 +7,8 @@ import { useLang } from '@shared/i18n';
 import { getThemeIcons, getVariantCounts } from './themes/iconMap';
 import type { ThemeName } from './themes/types';
 import { GAME_AREA, LOOP } from './constants';
-import en from './lang/en.json';
-import tr from './lang/tr.json';
+import en from './lang.en.json';
+import tr from './lang.tr.json';
 import './DinoGame.scss';
 
 // The text of the game: one file for each language, read through useLang.

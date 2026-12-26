@@ -1,8 +1,8 @@
 import React from 'react';
 import { Loading } from '@carbon/react';
 import { useLang } from '@shared/i18n';
-import en from './lang/en.json';
-import tr from './lang/tr.json';
+import en from './lang.en.json';
+import tr from './lang.tr.json';
 import './LoadingSpinner.scss';
 
 // The text of the indicator: one file for each language, read through useLang.

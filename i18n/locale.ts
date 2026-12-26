@@ -4,9 +4,10 @@ import languages from './languages.json';
  * The languages the shared modules carry their text in. They stand in one
  * file, languages.json beside this one: a key of it is a language, and under
  * the key stands what the language says of itself. The type is read off
- * those keys. Every lang folder holds one file for each of them, and a site
- * is served in all of them, each under its own name: the address of a page
- * in a language is the page's route under the language's name (/en/company).
+ * those keys. A unit or a page that has text holds one lang.<language>.json
+ * for each, and a site is served in all of them, each under its own name:
+ * the address of a page in a language is the page's route under the
+ * language's name (/en/company).
  */
 export type Locale = keyof typeof languages;
 

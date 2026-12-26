@@ -29,8 +29,8 @@ import { AI_WORKER_ENDPOINT, AI_WORKER_ROUTES, TURNSTILE_SITE_KEY, isAiChatConfi
 import { clearSession, millisecondsUntilExpiry, readSession, writeSession } from './session';
 import { loadTurnstile } from './turnstile';
 import { usePersistedChatHistory, type ApiMessage } from './usePersistedChatHistory';
-import en from './lang/en.json';
-import tr from './lang/tr.json';
+import en from './lang.en.json';
+import tr from './lang.tr.json';
 import './AIChatAssistant.scss';
 
 // The text of the chat: one file for each language, read through useLang.

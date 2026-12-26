@@ -20,8 +20,8 @@ import { useSiteConfig, languageTag } from '@shared/seo';
 import type { BlogPostMeta } from '../blog-types';
 import { toISO } from '@shared/lib/date-helpers';
 import { formatBlogDate } from '../blog-helpers';
-import en from './lang/en.json';
-import tr from './lang/tr.json';
+import en from './lang.en.json';
+import tr from './lang.tr.json';
 import './PostCard.scss';
 
 // The text of the card: one file for each language, read through useLang.

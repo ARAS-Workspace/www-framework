@@ -4,8 +4,8 @@ import { Asleep, Light, RotateClockwise } from '@carbon/icons-react';
 
 import { useLang } from '@shared/i18n';
 import { isLightTheme, useTheme } from './useTheme';
-import en from './lang/en.json';
-import tr from './lang/tr.json';
+import en from './lang.en.json';
+import tr from './lang.tr.json';
 import './ThemeSwitcher.scss';
 
 // The text of the switch: one file for each language, read through useLang.
