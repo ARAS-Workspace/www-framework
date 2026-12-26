@@ -39,13 +39,14 @@ import { log, rel } from './formatters.js';
 /**
  * Page coordinates injected after the header.
  * @typedef {object} Coordinates
- * @property {string} path       Route, e.g. '/docs/architecture/bridge'.
+ * @property {string} route      Route, e.g. '/docs/architecture/bridge'.
+ * @property {string} path       The address the page is served at in this file's locale, from the root of the site: the route under the locale's name.
  * @property {string} locale     This file's locale (from the output filename).
  * @property {string} altLocale  The other locale.
  * @property {string} altUrl     Full URL to the other-locale llms.txt.
  * @property {string} site       The name the site is called by: its host without www.
  * @property {string} origin     The address the site is served at, with no slash at its end.
- * @property {string} defaultLocale  The site's default locale.
+ * @property {(pathname: string) => string} linked  A path of the site as this text links to it: under the locale's name, unless it names a file.
  */
 
 /** Where a site keeps the rules of the components only it has. */
@@ -118,13 +119,55 @@ async function resolveCoordinates(wwwRoot, input, output) {
 
   // A page with a route is a page of the site. What the site's reader cannot
   // give stops the run: it does not drop the coordinate line.
-  const { readSite, siteHost } = await fromSite('tools/scripts/lib/site.js');
+  const { addressIn, linkedIn, readSite, siteHost } = await fromSite('tools/scripts/lib/site.js');
   const site = readSite(wwwRoot);
   const origin = site.url.replace(/\/$/, '');
   const locale = path.basename(output, '.txt'); // en.txt → en
   const altLocale = site.locales.find((l) => l !== locale) ?? '';
-  const altUrl = `${origin}${route === '/' ? '' : route}/llms.txt?locale=${altLocale}`;
-  return { path: route, locale, altLocale, altUrl, site: siteHost(site).name, origin, defaultLocale: site.defaultLocale };
+  const altUrl = `${origin}${addressIn(altLocale, route)}/llms.txt`;
+  return {
+    route,
+    path: addressIn(locale, route),
+    locale,
+    altLocale,
+    altUrl,
+    site: siteHost(site).name,
+    origin,
+    linked: (pathname) => linkedIn(locale, pathname),
+  };
+}
+
+/**
+ * The links of a text to the site itself, each under the language the text
+ * is written in. It is done here, once, over the text every rule has written:
+ * a rule names a page by its route, as the MDX it reads does, and none has to
+ * know that a page is served under its language. A link is the target of a
+ * markdown link, by a path from the root of the site or by the site's own
+ * address, or the site's own address between angle brackets. (A path alone
+ * between angle brackets is not read as one: a closing tag is written the
+ * same way.) The site's address alone is its name, and stays. What stands in
+ * code (a fenced block, a span) is quoted text, not a link, and is left as it
+ * was written.
+ *
+ * @param {string} body
+ * @param {Coordinates} coords
+ * @returns {string}
+ */
+function underLanguage(body, coords) {
+  const origin = coords.origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const target = new RegExp(`(?:(\\]\\()(${origin})?|(<)(${origin}))(/[^\\s)>]*)`, 'g');
+  const linked = (/** @type {string} */ text) =>
+    text.replace(target, (whole, link, linkHost, bracket, bracketHost, pathname) => {
+      const host = linkHost ?? bracketHost;
+      if (host === undefined && pathname.startsWith('//')) return whole;
+      if (host !== undefined && pathname === '/') return whole;
+      return `${link ?? bracket}${host ?? ''}${coords.linked(pathname)}`;
+    });
+  // Odd parts are code: a split by a pattern with one group keeps what it matched.
+  return body
+    .split(/(^(?:```|~~~)[\s\S]*?^(?:```|~~~)[^\n]*$|`[^`\n]*`)/m)
+    .map((part, index) => (index % 2 === 1 ? part : linked(part)))
+    .join('');
 }
 
 /**
@@ -173,18 +216,20 @@ export async function generate(input, output, opts) {
   // The language of the text is the OUTPUT's (en.txt): the notice template
   // (template.en.md) and the sentences a rule writes of its own follow it.
   const outLocale = path.basename(output, '.txt');
-  const body = transformMdx(source, {
+  const written = transformMdx(source, {
     onUnknown: (t) => unknown.push(t),
     sourcePath: input,
     locale: outLocale,
-    route: coords?.path,
+    route: coords?.route,
+    address: coords?.path,
     origin: coords?.origin,
     rules: await loadSiteRules(root),
   });
+  const body = coords ? underLanguage(written, coords) : written;
 
   let out = body;
   if (opts.header) {
-    out = fillTemplate(loadTemplate(outLocale, coords?.defaultLocale), coords, body).trimEnd() + '\n';
+    out = fillTemplate(loadTemplate(outLocale), coords, body).trimEnd() + '\n';
   }
 
   mkdirSync(path.dirname(path.resolve(output)), { recursive: true });

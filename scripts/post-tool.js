@@ -30,7 +30,7 @@ import { existsSync, mkdirSync, cpSync, readFileSync, writeFileSync } from 'node
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { readSite } from './lib/site.js';
+import { addressIn, fileIn, readSite } from './lib/site.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const TEMPLATE_DIR = path.join(ROOT, 'src/pages/blog/_template');
@@ -106,7 +106,8 @@ function createPost(slug) {
   // that do not read: the stamp is taken in the site's time zone, and the
   // steps printed at the end name its languages.
   const stamp = nowStamp();
-  const { locales, defaultLocale } = readSite(ROOT);
+  const site = readSite(ROOT);
+  const { locales } = site;
 
   mkdirSync(POSTS_DIR, { recursive: true });
   cpSync(TEMPLATE_DIR, dir, { recursive: true });
@@ -114,17 +115,17 @@ function createPost(slug) {
   stampMeta(dir, { createdAt: stamp, updatedAt: stamp });
 
   // What a post holds for each language of the site: a seo block in
-  // meta.json and a body file, index.mdx in the default language and
+  // meta.json and a body file, index.mdx in the source language and
   // index.<locale>.mdx in any other.
   const blocks = locales.map((locale) => `seo.${locale}`).join(' / ');
-  const bodies = locales.map((locale) => (locale === defaultLocale ? 'index.mdx' : `index.${locale}.mdx`));
+  const bodies = locales.map((locale) => fileIn(site, 'index', locale, 'mdx'));
 
   log(`created '${slug}' → src/pages/blog/posts/${slug}/`);
   log('');
   log('Next:');
   log(`  1. fill in meta.json  → ${blocks} titles + descriptions, tags`);
   log(`  2. write ${listed(bodies)}`);
-  log(`  3. npm run dev        → https://localhost:5173/blog/${slug}`);
+  log(`  3. npm run dev        → https://localhost:5173${addressIn(site.sourceLocale, `/blog/${slug}`)}`);
   log('  4. npm run generate-llms && commit   (cover is built by prod, not committed)');
 }
 

@@ -57,6 +57,7 @@
  * @property {string|null} sourcePath            Absolute path of the source MDX file.
  * @property {string|null} locale                The locale the text is written in.
  * @property {string|null} route                 The route of the page, or null for a source that is no page.
+ * @property {string|null} address               The address the page is served at in the locale of the text, from the root of the site (the route under the locale's name), or null for a source that is no page.
  * @property {string|null} origin                The address the site is served at, with no slash at its end, or null for a source that is no page.
  * @property {Map<string,string>} imports        Imported identifier → import path.
  * @property {Map<string,unknown>} exports        `export const` name → literal value.

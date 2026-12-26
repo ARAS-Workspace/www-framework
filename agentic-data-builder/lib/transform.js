@@ -67,6 +67,7 @@ const MAX_DEPTH = 6;
  * @property {string} [sourcePath]
  * @property {string} [locale]
  * @property {string} [route]
+ * @property {string} [address]
  * @property {string} [origin]
  * @property {import('./types.js').Rules} [rules]  The rules of the site's own components.
  * @property {number} [depth]
@@ -175,6 +176,7 @@ function agenticRules(options = {}) {
     sourcePath: options.sourcePath ? path.resolve(options.sourcePath) : null,
     locale: options.locale ?? null,
     route: options.route ?? null,
+    address: options.address ?? null,
     origin: options.origin ?? null,
     imports,
     exports: exportsMap,

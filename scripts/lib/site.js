@@ -21,8 +21,9 @@ export const LANGUAGES_FILE = 'src/shared/i18n/languages.json';
 /**
  * @typedef {Object} Site
  * @property {string} url  The address the site is served at.
- * @property {string[]} locales  The locales the site is served in: the languages of the shared modules, the default one first.
- * @property {string} defaultLocale  The locale the bare address serves.
+ * @property {string[]} locales  The locales the site is served in: the languages of the shared modules, in the order their file names them.
+ * @property {string} defaultLocale  The locale an address that names none is sent to. No page is served by it.
+ * @property {string} sourceLocale  The locale of a file with no locale in its name: index.mdx and seo.json in the sources, index.html in the build.
  * @property {{ light: string, dark: string }} themes  The two themes. The light one is what a first visit gets.
  * @property {string} timeZone  The time zone the dates of the content are written in, by its name in the IANA database.
  * @property {string[]} unlistedRoutes  The routes of the site its site map leaves out. None where the file does not name the value.
@@ -99,10 +100,10 @@ function readLanguages(root) {
 /**
  * The values of the site, read from the one file the application reads them
  * from too (src/local/site.ts), and the languages it is served in. Those are
- * not the site's to name: they are the languages of the shared modules,
- * listed with the site's default one first, the way the application lists
- * them (src/shared/i18n/locale.ts). The application holds the default
- * language and each theme to the names the shared modules know. Here the
+ * not the site's to name: they are the languages of the shared modules, in
+ * the order their file names them, the way the application lists them
+ * (src/shared/i18n/locale.ts). The application holds the default language
+ * and each theme to the names the shared modules know. Here the
  * file is held to what the build tools take from it: a value that is missing
  * or of another kind stops the tool with the name of the value, before
  * anything is written with it. A list of locales in the site's file stops
@@ -119,6 +120,7 @@ export function readSite(root) {
   if (!text(site.url) || !/^https?:\/\/[^/]/.test(site.url)) problems.push('url is not an address');
   if (site.locales !== undefined) problems.push(`locales is not read from this file: the site is served in the languages of ${LANGUAGES_FILE}`);
   if (!languages.includes(site.defaultLocale)) problems.push(`defaultLocale is not one of the languages of ${LANGUAGES_FILE}`);
+  if (!languages.includes(site.sourceLocale)) problems.push(`sourceLocale is not one of the languages of ${LANGUAGES_FILE}`);
   if (!text(site.themes?.light) || !text(site.themes?.dark)) problems.push('themes does not name a light and a dark theme');
   if (!text(site.timeZone) || !knownZone(site.timeZone)) problems.push('timeZone is not a time zone the runtime knows');
   const unlistedRoutes = site.unlistedRoutes ?? [];
@@ -130,8 +132,9 @@ export function readSite(root) {
   if (problems.length > 0) throw new Error(`${SITE_FILE}: ${problems.join(', ')}`);
   return {
     url: site.url,
-    locales: [site.defaultLocale, ...languages.filter((name) => name !== site.defaultLocale)],
+    locales: languages,
     defaultLocale: site.defaultLocale,
+    sourceLocale: site.sourceLocale,
     themes: site.themes,
     timeZone: site.timeZone,
     unlistedRoutes,
@@ -141,8 +144,65 @@ export function readSite(root) {
 }
 
 /**
+ * The name of a file in one locale. The file of the source locale carries no
+ * locale in its name (index.mdx, seo.json, index.html), the file of any other
+ * carries it before the extension (index.en.mdx). Which locale an address
+ * that names none is sent to has no part in it.
+ *
+ * @param {Pick<Site, 'sourceLocale'>} site
+ * @param {string} stem  The name without a locale and an extension: 'index', 'seo', 'index.g90'.
+ * @param {string} locale
+ * @param {string} extension  Without its dot.
+ * @returns {string}
+ */
+export function fileIn(site, stem, locale, extension) {
+  return `${stem}${locale === site.sourceLocale ? '' : `.${locale}`}.${extension}`;
+}
+
+/**
+ * The address of a page in one locale, from the root of the site: the route
+ * under the locale's name. Every page is served there and nowhere else.
+ *
+ * @param {string} locale
+ * @param {string} route
+ * @returns {string}
+ */
+export function addressIn(locale, route) {
+  return route === '/' ? `/${locale}` : `/${locale}${route}`;
+}
+
+/**
+ * Whether a path of the site names a file, by the extension of its last part.
+ * A file is served at its own path, with no locale before it. An llms text is
+ * the one exception: it ends in .txt, and is served under a locale as the
+ * page it belongs to is.
+ *
+ * @param {string} pathname
+ * @returns {boolean}
+ */
+export function isFilePath(pathname) {
+  const plain = pathname.split(/[?#]/)[0];
+  return /\.[a-z0-9]+$/i.test(plain) && !/(^|\/)llms(-full)?\.txt$/.test(plain);
+}
+
+/**
+ * A path of the site as a text in one locale links to it: under the locale's
+ * name, unless it names a file.
+ *
+ * @param {string} locale
+ * @param {string} pathname  From the root of the site, with what follows it (query, fragment).
+ * @returns {string}
+ */
+export function linkedIn(locale, pathname) {
+  if (isFilePath(pathname)) return pathname;
+  const at = pathname.search(/[?#]/);
+  const plain = at === -1 ? pathname : pathname.slice(0, at);
+  return `${addressIn(locale, plain.replace(/\/+$/, '') || '/')}${at === -1 ? '' : pathname.slice(at)}`;
+}
+
+/**
  * The site's SEO identity in one locale, the file the application gives to
- * its SEO module: seo.json in the default locale, seo.<locale>.json in any
+ * its SEO module: seo.json in the source locale, seo.<locale>.json in any
  * other. The path of the file comes with it, for the words of an error.
  *
  * @param {string} root  Absolute path to the repository's root.
@@ -151,7 +211,7 @@ export function readSite(root) {
  * @returns {Record<string, any> & { file: string }}
  */
 export function readIdentity(root, site, locale) {
-  const file = `src/local/seo/seo${locale === site.defaultLocale ? '' : `.${locale}`}.json`;
+  const file = `src/local/seo/${fileIn(site, 'seo', locale, 'json')}`;
   return { file, ...JSON.parse(readFileSync(path.join(root, file), 'utf8')) };
 }
 

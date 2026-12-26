@@ -57,7 +57,7 @@ const LOCALES = site.locales;
 
 // The author of a post that names none is the site's, where the application
 // takes it too (meta.author ?? site.author.name).
-const OWNER_IDENTITY = readIdentity(ROOT, site, site.defaultLocale);
+const OWNER_IDENTITY = readIdentity(ROOT, site, site.sourceLocale);
 const OWNER = OWNER_IDENTITY.author?.name;
 if (typeof OWNER !== 'string' || OWNER.length === 0) {
   throw new Error(`${OWNER_IDENTITY.file}: author.name is not a name`);
@@ -106,7 +106,7 @@ const formatTags = (tags) => (Array.isArray(tags) ? tags.filter(Boolean).join(' 
 
 /** Map a post's meta.json to the renderer's field values for one locale. */
 function valuesFor(meta, locale) {
-  const seo = meta.seo?.[locale] ?? meta.seo?.[site.defaultLocale] ?? {};
+  const seo = meta.seo?.[locale] ?? {};
   return {
     title: seo.title ?? '',
     description: seo.description ?? '',

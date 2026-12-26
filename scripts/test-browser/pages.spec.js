@@ -12,11 +12,15 @@
 /**
  * Every page of the site, opened at its own address in every language, with
  * what goes wrong while it takes its document over followed (hydration.js).
+ * The address of a page in a language is its route under the language's
+ * name, and the language of the visitor is nothing but the address opened.
  *
  * The pages come from the route list, so the walk knows no page by name and
  * looks at nothing a page holds. Beneath every page it also opens an address
  * no page stands behind: the not-found document is a document too, and the
- * one the site serves wherever a visitor mistypes.
+ * one the site serves wherever a visitor mistypes. It is opened under each
+ * language, and without one, where the application has to write the address
+ * under the language of the document before it starts.
  *
  * Each page is opened by two visitors unlike the machine that built it. A
  * document is written once, at build time, and a text the page draws from
@@ -25,35 +29,61 @@
  * The build writes every document twice, once in each theme of the site. One
  * of the two visitors reads in the light theme and the other in the dark
  * one, so every document the site serves is opened.
+ *
+ * One of the two came before the language stood in the address, and still
+ * carries the cookie it was kept in then, naming the other language than the
+ * one of the address. Nothing reads that cookie: every page is the page of
+ * its address for this visitor too.
  */
 
-import { test, expect, takenOver, ROUTES, MISSING, LOCALES, THEMES } from './hydration.js';
+import { test, expect, takenOver, at, ROUTES, MISSING, LOCALES, DEFAULT_LOCALE, THEMES } from './hydration.js';
 
 // The two ends of the world's clocks: whatever the instant, the calendar day
 // in at least one of them is not the build's. And two languages that write
 // dates and numbers unlike the build machine's. Each of the two reads in one
 // of the site's two themes.
 const VISITORS = {
-  'a day ahead': { timezoneId: 'Pacific/Kiritimati', locale: 'ja-JP', theme: THEMES.light },
-  'a day behind': { timezoneId: 'Etc/GMT+12', locale: 'ar-EG', theme: THEMES.dark },
+  'a day ahead': { timezoneId: 'Pacific/Kiritimati', locale: 'ja-JP', theme: THEMES.light, returning: false },
+  'a day behind, with the cookie of the other language': { timezoneId: 'Etc/GMT+12', locale: 'ar-EG', theme: THEMES.dark, returning: true },
 };
+
+/** What Playwright sets a visitor up with, and the old cookie of a language that is not the one given. */
+const visitorOf = ({ returning, ...browser }, language) => ({
+  ...browser,
+  oldLanguage: returning ? (LOCALES.find((name) => name !== language) ?? null) : null,
+});
 
 for (const language of LOCALES) {
   for (const [visitor, browser] of Object.entries(VISITORS)) {
     test.describe(`in ${language}, for a visitor ${visitor}, in the ${browser.theme} theme`, () => {
-      test.use({ language, ...browser });
+      test.use(visitorOf(browser, language));
 
       for (const route of ROUTES) {
-        test(route, async ({ page }) => {
-          expect(await takenOver(page, route), 'what went wrong while the page took its document over').toEqual([]);
+        test(at(language, route), async ({ page }) => {
+          expect(await takenOver(page, at(language, route), { language }), 'what went wrong while the page took its document over').toEqual([]);
         });
       }
 
       for (const address of MISSING) {
-        test(address, async ({ page }) => {
-          expect(await takenOver(page, address, { answers: 404 }), 'what went wrong while the not-found document was taken over').toEqual([]);
+        test(at(language, address), async ({ page }) => {
+          expect(await takenOver(page, at(language, address), { language, answers: 404 }), 'what went wrong while the not-found document was taken over').toEqual([]);
         });
       }
     });
   }
+}
+
+for (const [visitor, browser] of Object.entries(VISITORS)) {
+  test.describe(`without a language in the address, for a visitor ${visitor}, in the ${browser.theme} theme`, () => {
+    test.use(visitorOf(browser, DEFAULT_LOCALE));
+
+    for (const address of MISSING) {
+      test(address, async ({ page }) => {
+        expect(
+          await takenOver(page, address, { language: DEFAULT_LOCALE, answers: 404, ends: at(DEFAULT_LOCALE, address) }),
+          'what went wrong while the not-found document was taken over'
+        ).toEqual([]);
+      });
+    }
+  });
 }

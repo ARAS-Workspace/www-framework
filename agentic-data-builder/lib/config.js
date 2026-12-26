@@ -35,19 +35,14 @@ export const TOOL_ROOT = path.resolve(__dirname, '..');
 /**
  * Read the notice template for a locale (`template.<locale>.md`), so each
  * generated file opens in its own language — matching the hand-written
- * llms files. The templates beside this tool say which locales have one:
- * any other locale gets the template of the site's default one, and an empty
- * string comes back when nothing exists, so `--no-header` and a missing
- * template behave the same.
+ * llms files. The templates beside this tool say which locales have one. A
+ * locale without one gets an empty string, so `--no-header` and a missing
+ * template behave the same: a text is not opened in another language.
  *
  * @param {string} [locale]
- * @param {string} [fallback]  The site's default locale.
  * @returns {string}
  */
-export function loadTemplate(locale, fallback) {
-  for (const name of [locale, fallback].filter(Boolean)) {
-    const file = path.join(TOOL_ROOT, `template.${name}.md`);
-    if (existsSync(file)) return readFileSync(file, 'utf8');
-  }
-  return '';
+export function loadTemplate(locale) {
+  const file = path.join(TOOL_ROOT, `template.${locale}.md`);
+  return locale && existsSync(file) ? readFileSync(file, 'utf8') : '';
 }

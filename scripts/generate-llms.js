@@ -14,7 +14,7 @@
 /**
  * Generate `llms/<locale>.txt` for every MDX-backed page, in every locale of
  * the site (lib/site.js), by running the agentic-data-builder over
- * the page's body in that locale: `index.mdx` in the default locale,
+ * the page's body in that locale: `index.mdx` in the source locale,
  * `index.<locale>.mdx` in any other.
  *
  * Route → page directory comes from the router (lib/route-sources.js), which
@@ -36,7 +36,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { buildRouteMap } from './lib/route-sources.js';
-import { readSite } from './lib/site.js';
+import { fileIn, readSite } from './lib/site.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const TOOL = path.join(ROOT, 'tools/agentic-data-builder/bin/agentic-data-builder.js');
@@ -45,11 +45,11 @@ const log = (msg) => console.log(`[gen-llms] ${msg}`);
 const site = readSite(ROOT);
 
 /**
- * Source MDX → output file, per locale of the site. The body in the default
+ * Source MDX → output file, per locale of the site. The body in the source
  * locale is the file with no locale in its name, as the prerender reads it.
  */
 const LOCALES = site.locales.map((locale) => ({
-  input: locale === site.defaultLocale ? 'index.mdx' : `index.${locale}.mdx`,
+  input: fileIn(site, 'index', locale, 'mdx'),
   output: `llms/${locale}.txt`,
   locale,
 }));
@@ -69,13 +69,13 @@ const LOCALES = site.locales.map((locale) => ({
  *
  * @param {string} outPath  The generated llms file.
  * @param {string} dir      The post directory (holds meta.json).
- * @param {string} locale   Which seo title to use: the default locale's where the post has none in it.
+ * @param {string} locale   Which seo title to use. A post with none in it is left without a heading.
  */
 function injectTitle(outPath, dir, locale) {
   const metaPath = path.join(dir, 'meta.json');
   if (!existsSync(metaPath)) return; // MDX page without meta.json — leave as is
   const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
-  const title = meta.seo?.[locale]?.title ?? meta.seo?.[site.defaultLocale]?.title;
+  const title = meta.seo?.[locale]?.title;
   if (!title) return;
 
   const text = readFileSync(outPath, 'utf8');

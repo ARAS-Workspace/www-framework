@@ -28,9 +28,14 @@
  *                    the page has gone quiet
  *   the document     the language and the theme the served document says it
  *                    is in (the two attributes the build writes on its
- *                    <html> tag), against those of the visitor: a walk that
- *                    is served the default document every time opens that
- *                    one alone and finds no fault in the others
+ *                    <html> tag), against the language of the address and
+ *                    the theme of the visitor: a walk that is served the
+ *                    default document every time opens that one alone and
+ *                    finds no fault in the others
+ *   the address      whether the address was answered where it was asked
+ *                    (a page that is sent on is opened somewhere else, and
+ *                    a walk that follows would not say so), and where the
+ *                    tab stands once the page has gone quiet
  *
  * The matrix: what can go wrong, and where it shows in a production build.
  * Measured kind by kind with React 19.2, each produced once in a page.
@@ -64,7 +69,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test as base } from '@playwright/test';
 import { buildRouteList } from '../lib/route-sources.js';
-import { readSite } from '../lib/site.js';
+import { addressIn, readSite } from '../lib/site.js';
 
 export { expect } from '@playwright/test';
 
@@ -80,16 +85,24 @@ export const ROUTES = buildRouteList(path.join(ROOT, 'src/router/index.tsx'), pa
 // of them with the not-found document, which is written once, from an address
 // of its own: what the page draws from the address it is opened at (the mark
 // on a menu, a link) has to agree with that document wherever it is served.
-export const MISSING = ROUTES.map((route) => `${route.replace(/\/$/, '')}/no-page-stands-here`);
+// One of them carries a query and a fragment: a page that draws either into
+// its first render draws what its document does not hold.
+export const MISSING = ROUTES.map((route, index) => `${route.replace(/\/$/, '')}/no-page-stands-here${index === 0 ? '?seen=1&again#here' : ''}`);
 export const LOCALES = site.locales;
-const DEFAULT_LOCALE = site.defaultLocale;
+// The language an address that names none is answered in, where it is a
+// page no more than these are.
+export const DEFAULT_LOCALE = site.defaultLocale;
+/** The address of a page in a language: its route under the language's name (lib/site.js). */
+export const at = addressIn;
 // The two themes the build writes every document in. The light one is what a
 // visitor who has chosen none is served.
 export const THEMES = site.themes;
 const DEFAULT_THEME = site.themes.light;
-// The cookies the worker reads a visitor's language and theme from (_worker.js).
-const LOCALE_COOKIE = 'preferred_locale';
+// The cookie the worker reads a visitor's theme from (_worker.js), and the
+// one the language stood in before it stood in the address. A visitor who
+// chose a language then still carries it, and nothing reads it.
 const THEME_COOKIE = 'preferred_theme';
+const OLD_LOCALE_COOKIE = 'preferred_locale';
 
 // ── The matrix ───────────────────────────────────────────────────────────────
 
@@ -120,27 +133,26 @@ const BOUNDARY = /^\$[?!~]?$/;
 
 /**
  * What the pages of the running test wrote or threw, the documents the walk
- * expects no page behind, and the language and the theme of its visitor, by
- * its TestInfo.
- * @type {WeakMap<object, { errors: string[], missing: Set<string>, language: string, theme: string }>}
+ * expects no page behind, and the theme of its visitor, by its TestInfo.
+ * @type {WeakMap<object, { errors: string[], missing: Set<string>, theme: string }>}
  */
 const heard = new WeakMap();
 
 export const test = base.extend({
-  /** The language the visitor reads in: chosen before, so the site holds it in a cookie. */
-  language: [DEFAULT_LOCALE, { option: true }],
+  /** The language an old cookie of the visitor names, from before the language stood in the address. Null for a visitor without one. */
+  oldLanguage: [null, { option: true }],
 
-  /** The theme the visitor reads in: chosen before, and held in a cookie the same way. */
+  /** The theme the visitor reads in: chosen before, so the site holds it in a cookie. */
   theme: [DEFAULT_THEME, { option: true }],
 
   /** Every page of the test is listened to, and let out to no host but the server under test. */
   listening: [
-    async ({ context, baseURL, language, theme }, use, testInfo) => {
+    async ({ context, baseURL, oldLanguage, theme }, use, testInfo) => {
       const origin = new URL(baseURL).origin;
       const errors = [];
       const missing = new Set();
-      heard.set(testInfo, { errors, missing, language, theme });
-      if (language !== DEFAULT_LOCALE) await context.addCookies([{ name: LOCALE_COOKIE, value: language, url: baseURL }]);
+      heard.set(testInfo, { errors, missing, theme });
+      if (oldLanguage !== null) await context.addCookies([{ name: OLD_LOCALE_COOKIE, value: oldLanguage, url: baseURL }]);
       if (theme !== DEFAULT_THEME) await context.addCookies([{ name: THEME_COOKIE, value: theme, url: baseURL }]);
 
       // A run stays on the server it started. What a page asks of another
@@ -181,17 +193,24 @@ export const test = base.extend({
  *
  * A page answers 200. An address no page stands behind answers 404 with the
  * not-found document, which is taken over like any other: `answers` says
- * which of the two the address is. Either is served in the language and the
- * theme of the visitor.
+ * which of the two the address is. Either is served in the language its
+ * address names and in the theme of the visitor, at the address it was asked
+ * for: an answer that sends on is a fault here, whatever stands where it
+ * leads. `language` is the language of the address. `ends` is where the tab
+ * stands once the page has gone quiet, where that is not the address asked
+ * for: an address without a language that no page stands behind is answered
+ * with the not-found document, and the application writes the address under
+ * its language before it starts.
  * @param {import('@playwright/test').Page} page
  * @param {string} address
- * @param {{ answers?: number }} [expected]
+ * @param {{ language: string, answers?: number, ends?: string }} expected
  * @returns {Promise<string[]>}
  */
-export async function takenOver(page, address, { answers = 200 } = {}) {
-  const { errors, missing, language, theme } = heard.get(base.info());
-  // The document as served, read apart from the page.
-  const response = await page.request.get(address);
+export async function takenOver(page, address, { language, answers = 200, ends = address }) {
+  const { errors, missing, theme } = heard.get(base.info());
+  // The document as served, read apart from the page and without following
+  // an answer that sends on.
+  const response = await page.request.get(address, { maxRedirects: 0 });
   const text = await response.text();
   const served = text.match(/<!--\$[?!~]?-->/g)?.length ?? 0;
   // The language and the theme the document says it is in.
@@ -216,7 +235,10 @@ export async function takenOver(page, address, { answers = 200 } = {}) {
   }, BOUNDARY.source);
 
   const found = [...errors];
-  if (response.status() !== answers) found.push(`answered ${response.status()}: the address was expected to answer ${answers}`);
+  if (response.status() >= 300 && response.status() < 400) found.push(`sent on to ${response.headers().location}: the address was expected to answer where it was asked`);
+  else if (response.status() !== answers) found.push(`answered ${response.status()}: the address was expected to answer ${answers}`);
+  const stands = new URL(page.url());
+  if (`${stands.pathname}${stands.search}${stands.hash}` !== ends) found.push(`the tab stands at ${stands.pathname}${stands.search}${stands.hash}, not at ${ends}`);
   if (written.language !== language || written.theme !== theme) {
     found.push(`served another document: it is in ${written.language}, in the ${written.theme} theme, and the visitor reads in ${language}, in the ${theme} theme`);
   }

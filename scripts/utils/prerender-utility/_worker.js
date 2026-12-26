@@ -1,12 +1,14 @@
 // Written in during the build (prerender.js): the locales from the language
-// module's languages.json, the default one, the themes and the redirects from
-// src/local/site.json, the routes from the router, the not-found route from
+// module's languages.json, the default one, the one a file is named without,
+// the themes and the redirects from src/local/site.json, the routes from the
+// router, the not-found route from
 // config.yaml, the policies documents are sent with from lib/csp.js and the
 // site's own sources.
 // noinspection JSUnresolvedVariable,JSUnresolvedReference
 
 const LOCALES = __LOCALES__;
 const DEFAULT_LOCALE = __DEFAULT_LOCALE__;
+const SOURCE_LOCALE = __SOURCE_LOCALE__;
 const THEMES = __THEMES__;
 const DEFAULT_THEME = __DEFAULT_THEME__;
 const ROUTES = __ROUTES__;
@@ -19,16 +21,30 @@ const NONCE_PLACEHOLDER = __NONCE_PLACEHOLDER__;
 // ─────────────────────────────────────────────────────────────────────────────
 // The site's edge worker. Every request flows through seven stages, in order:
 //
-//   0. negotiation           locale (query → cookie → default), theme (cookie)
-//   1. llms endpoints        <route>/llms.txt, /llms-full.txt → negotiated markdown
+//   0. the address           locale (the first part of the path), theme (cookie)
+//   1. llms endpoints        <route>/llms.txt, /llms-full.txt → markdown
 //   2. the route             is the path one of the site's own pages?
 //   3. static files          any other dotted path; a miss is a real 404
 //   4. markdown negotiation  Accept: text/markdown → this page's llms text
-//   5. the document          index[.theme][.locale].html fallback chain
+//   5. the document          index[.theme][.locale].html
 //   6. not found             every other path: 404, the app's not-found document
 //
 // The order is correctness, not style: llms paths end in `.txt`, so stage 3
 // would swallow them if it ran first.
+//
+// A page has one address in each language: its route under the language's
+// name (/en/company). The language is read from there and from nowhere else:
+// no cookie and no header of the visitor has a part in it, so an address is
+// the same page for everyone who opens it. An address that names no language
+// serves no page. It is sent on, for good, to the page in the site's default
+// language: that language decides where such an address leads and nothing
+// else. The parameter the language once stood in (?locale=) is read for this
+// alone: an address that carries it is sent on to the page it meant.
+//
+// Every second spelling of an address is answered in one step, with the
+// address of the page as it is written everywhere: the language in lower
+// case, the route as the router names it, no slash at the end, no parameter
+// of the language. The rest of the query goes with it as it came.
 //
 // The worker knows the site's pages. The build bakes the list of prerendered
 // routes in (ROUTES, next to the locales and themes), so a path either names a
@@ -74,26 +90,60 @@ function assetCacheControl(pathname) {
   return /^\/assets\/.+\.(js|css|woff2)$/i.test(pathname) ? IMMUTABLE : REVALIDATE;
 }
 
-// ── Negotiation ──────────────────────────────────────────────────────────────
-// One symmetric helper per preference, each validating against the injected
-// values so the files they are read from stay the single authority on what
-// exists.
-// Both are pure: the same request always negotiates the same answer.
+// ── The address ──────────────────────────────────────────────────────────────
+// Each reader validates against the injected values, so the files they are
+// read from stay the single authority on what exists. All are pure: the same
+// request is always read the same way.
 
 /**
- * Explicit `?locale=` wins, then the `preferred_locale` cookie, then the
- * default. Agents send no cookie, so the query param is their lever; the
- * cookie is the human's persistent choice.
- * @param {URL} url
- * @param {Request} request
+ * The language an address names, and the path that follows it. The name is the
+ * first part of the path, read without regard to letter case: /EN/company
+ * names English, and is a second spelling of /en/company. An address that
+ * names no language keeps its whole path.
+ * @param {string} pathname
+ * @returns {{ locale: string | null, written: boolean, path: string }} `written` is false where the name stands in another letter case
+ */
+function readLanguage(pathname) {
+  const [, first = '', ...rest] = pathname.split('/');
+  const locale = LOCALES.find((name) => name === first.toLowerCase()) ?? null;
+  return locale ? { locale, written: first === locale, path: `/${rest.join('/')}` } : { locale: null, written: true, path: pathname };
+}
+
+/**
+ * The parameter the language once stood in, and the query without it. A
+ * query that does not hold the parameter goes on as it came. From one that
+ * holds it the parameter is taken out, wherever and however often it stands
+ * (the first one names the language), and the other pairs go on as they were
+ * written: they are not parsed and written again.
+ * @param {string} search  The query of the address, with its question mark.
+ * @returns {{ asked: boolean, locale: string | null, rest: string }} `locale` is null where the parameter names no language of the site
+ */
+function readOldParameter(search) {
+  // A name or a value as it reads once the address is decoded. One that does not decode names nothing.
+  const read = (/** @type {string} */ written) => {
+    try {
+      return decodeURIComponent(written.replace(/\+/g, ' '));
+    } catch {
+      return null;
+    }
+  };
+  const named = (/** @type {string} */ pair) => read(pair.split('=')[0]) === 'locale';
+  const pairs = search.replace(/^\?/, '').split('&');
+  const old = pairs.filter(named);
+  if (old.length === 0) return { asked: false, locale: null, rest: search };
+  const value = old[0].includes('=') ? read(old[0].slice(old[0].indexOf('=') + 1)) : null;
+  const kept = pairs.filter((pair) => !named(pair) && pair !== '').join('&');
+  return { asked: true, locale: LOCALES.find((name) => name === value) ?? null, rest: kept ? `?${kept}` : '' };
+}
+
+/**
+ * The address of a page in a language: its route under the language's name.
+ * @param {string} locale
+ * @param {string} route
  * @returns {string}
  */
-function detectLocale(url, request) {
-  const queryLocale = url.searchParams.get('locale');
-  if (queryLocale && LOCALES.includes(queryLocale)) return queryLocale;
-  const cookieLocale = (request.headers.get('cookie') || '').match(/preferred_locale=(\w+)/)?.[1];
-  if (cookieLocale && LOCALES.includes(cookieLocale)) return cookieLocale;
-  return DEFAULT_LOCALE;
+function addressIn(locale, route) {
+  return route === '/' ? `/${locale}` : `/${locale}${route}`;
 }
 
 /**
@@ -152,24 +202,21 @@ function sendTo(location, status) {
 }
 
 /**
- * The files one page may be served from, most specific first:
- * index[.theme][.locale].html. Each candidate carries the locale its file
- * actually holds, so Content-Language reports what was served.
+ * The files one page may be served from in a language, the one in the
+ * visitor's theme first: index[.theme][.locale].html. The file of the
+ * source language is named without it, as the sources are. A page is never
+ * served from the file of another language: an address names its language,
+ * and what stands there is that page or nothing.
  * @param {string} route
  * @param {string} locale
  * @param {string} theme
- * @returns {Array<{ path: string, serves: string }>}
+ * @returns {string[]}
  */
 function documentCandidates(route, locale, theme) {
   const basePath = route === '/' ? '/index' : `${route}/index`;
   const themeSuffix = theme === DEFAULT_THEME ? '' : `.${theme}`;
-  const localeSuffix = locale === DEFAULT_LOCALE ? '' : `.${locale}`;
-  return [
-    { path: `${basePath}${themeSuffix}${localeSuffix}.html`, serves: locale },
-    { path: `${basePath}${localeSuffix}.html`, serves: locale },
-    { path: `${basePath}${themeSuffix}.html`, serves: DEFAULT_LOCALE },
-    { path: `${basePath}.html`, serves: DEFAULT_LOCALE },
-  ];
+  const localeSuffix = locale === SOURCE_LOCALE ? '' : `.${locale}`;
+  return [...new Set([`${basePath}${themeSuffix}${localeSuffix}.html`, `${basePath}${localeSuffix}.html`])];
 }
 
 /**
@@ -214,9 +261,9 @@ function plainNotFound() {
 /**
  * The answer for a path no page and no file stands behind. A client that asked
  * for markdown is a machine and gets the plain answer. Everyone else gets the
- * application's not-found document in the negotiated locale and theme — the
- * page the client router draws for this address — so the status and the page
- * agree.
+ * application's not-found document in the language the address names (the
+ * default one where it names none) and the visitor's theme — the page the
+ * client router draws for this address — so the status and the page agree.
  * @param {{ ASSETS: { fetch: (input: string) => Promise<Response> } }} env
  * @param {URL} url
  * @param {Request} request
@@ -229,10 +276,10 @@ async function notFound(env, url, request, locale, theme) {
 
   for (const candidate of documentCandidates(NOT_FOUND_ROUTE, locale, theme)) {
     try {
-      const response = await env.ASSETS.fetch(new URL(candidate.path, url.origin).toString());
+      const response = await env.ASSETS.fetch(new URL(candidate, url.origin).toString());
       if (response.status === 200) {
         const headers = new Headers(response.headers);
-        headers.set('Content-Language', candidate.serves);
+        headers.set('Content-Language', locale);
         headers.set('Vary', 'Accept, Cookie');
         headers.set('Cache-Control', 'no-store');
         return sendDocument(response, 404, headers);
@@ -247,69 +294,98 @@ async function notFound(env, url, request, locale, theme) {
 // ── Markdown lookup ──────────────────────────────────────────────────────────
 
 /**
- * Serve `<dir>/<locale>.txt` as markdown, falling back to the default locale's
- * file. Returns null on a miss so each caller decides what a miss means: an
- * explicit `.txt` request 404s, a negotiated page request falls through to HTML.
+ * Serve `<dir>/<locale>.txt` as markdown. A text is never served from the
+ * file of another language. Returns null on a miss so each caller decides
+ * what a miss means: an explicit `.txt` request 404s, a negotiated page
+ * request falls through to HTML.
  * @param {{ ASSETS: { fetch: (input: string) => Promise<Response> } }} env
  * @param {URL} url
- * @param {string} locale  Already negotiated by the caller.
+ * @param {string} locale  The language the address names.
  * @param {string} dir  Asset directory holding `<locale>.txt`, e.g. `/docs/api/llms`.
  * @returns {Promise<Response|null>}
  */
 async function tryServeMarkdown(env, url, locale, dir) {
-  const wanted = `${dir}/${locale}.txt`;
-  const base = `${dir}/${DEFAULT_LOCALE}.txt`;
-  for (const p of [wanted, base]) {
-    const r = await env.ASSETS.fetch(new URL(p, url.origin).toString());
-    // Pages answers a missing asset with the SPA shell (200 HTML), so a real
-    // hit must not be HTML — otherwise the app shell ships as markdown.
-    if (r.status === 200 && !/text\/html/i.test(r.headers.get('content-type') || '')) {
-      const headers = new Headers(r.headers);
-      headers.set('Content-Type', 'text/markdown; charset=utf-8');
-      // Names the locale actually served, not the one asked for.
-      headers.set('Content-Language', p === wanted ? locale : DEFAULT_LOCALE);
-      headers.set('Vary', 'Accept, Cookie');
-      // Regenerated every deploy — agents must never read a stale dump.
-      headers.set('Cache-Control', REVALIDATE);
-      return new Response(r.body, { status: 200, headers });
-    }
-  }
-  return null;
+  const r = await env.ASSETS.fetch(new URL(`${dir}/${locale}.txt`, url.origin).toString());
+  // Pages answers a missing asset with the SPA shell (200 HTML), so a real
+  // hit must not be HTML — otherwise the app shell ships as markdown.
+  if (r.status !== 200 || /text\/html/i.test(r.headers.get('content-type') || '')) return null;
+  const headers = new Headers(r.headers);
+  headers.set('Content-Type', 'text/markdown; charset=utf-8');
+  headers.set('Content-Language', locale);
+  headers.set('Vary', 'Accept, Cookie');
+  // Regenerated every deploy — agents must never read a stale dump.
+  headers.set('Cache-Control', REVALIDATE);
+  return new Response(r.body, { status: 200, headers });
 }
 
 // noinspection JSUnusedGlobalSymbols
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const pathname = url.pathname;
 
-    // ── 0. Negotiation ───────────────────────────────────────────────────────
-    // Once, up front; every stage below reads these and none re-negotiates.
-    const locale = detectLocale(url, request);
+    // ── 0. The address ───────────────────────────────────────────────────────
+    // Read once, up front; every stage below reads these and none reads the
+    // request for them again. `asked` is the language the request means: the
+    // one its path names, else the one of the old parameter, else the
+    // default. `own` says the address is written as the site writes it (a
+    // language in lower case, no old parameter, no slash at the end), so what
+    // stands there is served and not sent on.
+    const named = readLanguage(url.pathname);
+    const old = readOldParameter(url.search);
+    const pathname = named.path;
+    const asked = named.locale ?? old.locale ?? DEFAULT_LOCALE;
+    const slashed = url.pathname.length > 1 && url.pathname.endsWith('/');
+    const own = named.locale !== null && named.written && !old.asked && !slashed;
     const theme = detectTheme(request);
 
     // ── 1. llms endpoints ────────────────────────────────────────────────────
     // `<name>.txt` maps to `<name>/<locale>.txt`: per-page files live at
     // `<route>/llms/<locale>.txt`, the concatenated dump at `/llms-full/…`.
-    // A miss is an explicit text 404 — falling through would answer a .txt
-    // address with a document no agent can read as text. The text of a page
-    // that is sent on is sent on too.
-    if (pathname.endsWith('/llms.txt') || pathname.endsWith('/llms-full.txt')) {
-      const md = await tryServeMarkdown(env, url, locale, pathname.replace(/\.txt$/, ''));
-      if (md) return md;
-      const sent = sentOn(pathname.replace(/\/llms\.txt$/, ''));
-      return sent ? sendTo(`${sent.to.replace(/\/$/, '')}/llms.txt${url.search}`, sent.status) : plainNotFound();
+    // A text has the address of its page with /llms.txt after it, under the
+    // language as the page is. The two texts of the whole site stand at the
+    // root as well, where an agent looks for them first, in the default
+    // language. A miss is an explicit text 404 — falling through would
+    // answer a .txt address with a document no agent can read as text — and
+    // no address is sent on to a text that is not there.
+    const whole = pathname.replace(/^\/+/, '/');
+    if (whole === '/llms.txt' || whole === '/llms-full.txt') {
+      // Served where the address is written as the site writes it: under a
+      // language, or at the root with nothing else in it.
+      const written = pathname === whole;
+      const atRoot = named.locale === null && !old.asked && written;
+      const md = await tryServeMarkdown(env, url, asked, whole.replace(/\.txt$/, ''));
+      if (!md) return plainNotFound();
+      if ((own && written) || atRoot) return md;
+      // The old parameter with no language of the site in it names the root file.
+      return sendTo(`${named.locale !== null || old.locale !== null ? `/${asked}` : ''}${whole}${old.rest}`, 308);
+    }
+    if (pathname.endsWith('/llms.txt')) {
+      const page = resolveRoute(pathname.replace(/\/llms\.txt$/, ''));
+      if (!page) return plainNotFound();
+      const route = 'redirect' in page ? page.redirect : page.route;
+      const md = await tryServeMarkdown(env, url, asked, route === '/' ? '/llms' : `${route}/llms`);
+      if (!md) return plainNotFound();
+      // Served where the address is written as the site writes it. Another
+      // spelling of the page before /llms.txt is a second spelling of the text.
+      if (own && 'route' in page && pathname === `${route === '/' ? '' : route}/llms.txt`) return md;
+      // The text of a page that is sent on is sent on with it, in the same
+      // one step and for as long as the site lists.
+      return sendTo(`${addressIn(asked, route)}/llms.txt${old.rest}`, 'redirect' in page ? page.status : 308);
     }
 
     // ── 2. The route ─────────────────────────────────────────────────────────
     // Asked once, before anything touches the asset store. A second spelling
     // of a page's address is sent to the page, and so is an address the site
-    // lists, query string kept.
+    // lists: in one step, under the language, the rest of the query kept. A
+    // page asked for without a language, with the old parameter, or with a
+    // slash at its end is a second spelling too.
     const resolved = resolveRoute(pathname);
-    if (resolved && 'redirect' in resolved) return sendTo(resolved.redirect + url.search, resolved.status);
+    if (resolved && 'redirect' in resolved) return sendTo(addressIn(asked, resolved.redirect) + old.rest, resolved.status);
+    if (resolved && (!own || pathname !== resolved.route)) return sendTo(addressIn(asked, resolved.route) + old.rest, 308);
 
     // ── 3. Static files ──────────────────────────────────────────────────────
-    // Any dotted path that is not a page and not an .html address. A miss is a
+    // Any dotted path that is not a page and not an .html address. A file is
+    // served at its own path, with no language before it. A miss is a
     // real, uncacheable 404, wherever the file would have lived. Pages answers
     // a missing file with the home document instead, and stamping that
     // document with an asset's Cache-Control once pinned HTML under a hashed
@@ -318,18 +394,22 @@ export default {
     // here, so HTML means the platform found nothing. A 200/206/304 for a real
     // file passes through untouched — revalidations and range requests must
     // not be swallowed.
-    if (!resolved && pathname.includes('.') && !/\.html$/i.test(pathname)) {
+    if (!resolved && url.pathname.includes('.') && !/\.html$/i.test(url.pathname)) {
       const res = await env.ASSETS.fetch(request);
       const isHtml = /text\/html/i.test(res.headers.get('content-type') || '');
       if (res.status >= 400 || isHtml) return plainNotFound();
 
       const headers = new Headers(res.headers);
-      headers.set('Cache-Control', assetCacheControl(pathname));
+      headers.set('Cache-Control', assetCacheControl(url.pathname));
       return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
     }
 
     // No page and no file: the miss is answered here, before the stages that
-    // serve a page.
+    // serve a page, and it is not sent on. An address that names no language
+    // gets the not-found document of the default one, whatever its query
+    // says: the application then writes the address under that language
+    // before it starts (base/entry/browser.tsx).
+    const locale = named.locale ?? DEFAULT_LOCALE;
     if (!resolved) return notFound(env, url, request, locale, theme);
     const { route } = resolved;
 
@@ -345,20 +425,20 @@ export default {
     }
 
     // ── 5. The document ──────────────────────────────────────────────────────
-    // Pattern: index[.theme][.locale].html, most specific first. Locale
-    // outranks theme on a partial miss — the wrong colours in the right
-    // language beat the right colours in the wrong one. The build renders
-    // every variant of every route and fails when one is missing; that, and
-    // not the chain, is what guarantees the first candidate. On Pages a
-    // missing variant would come back as the home document with a 200, so the
-    // tail can only catch a miss where the asset store reports one.
+    // Pattern: index[.theme][.locale].html, the visitor's theme first. A
+    // page in the wrong colours is still the page, so a missing theme falls to
+    // the file without one. The build renders every variant of every route
+    // and fails when one is missing; that, and not the chain, is what
+    // guarantees the first candidate. On Pages a missing variant would come
+    // back as the home document with a 200, so the tail can only catch a miss
+    // where the asset store reports one.
     for (const candidate of documentCandidates(route, locale, theme)) {
       try {
-        const response = await env.ASSETS.fetch(new URL(candidate.path, url.origin).toString());
+        const response = await env.ASSETS.fetch(new URL(candidate, url.origin).toString());
         if (response.status === 200) {
           const headers = new Headers(response.headers);
-          headers.set('Content-Language', candidate.serves);
-          // This URL also answers markdown, and the body follows the cookie.
+          headers.set('Content-Language', locale);
+          // This URL also answers markdown, and the body follows the theme's cookie.
           headers.set('Vary', 'Accept, Cookie');
           // The document is the map to the current hashed chunks — a stale
           // copy points at purged files, so it is revalidated every time.

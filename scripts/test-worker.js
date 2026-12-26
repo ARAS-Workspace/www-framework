@@ -22,18 +22,28 @@
  * a seam.
  *
  * Sections mirror the worker's stages, so a failure names the stage that
- * broke. Every assertion states the *observed, intended* contract: a path
- * with no page and no file behind it answers 404 (the application's not-found
- * document for a person, plain text for a machine), and a second spelling of
- * a page's address redirects to the page. An address the site sends on leads
- * to its page, and no step of a page's address is left without an answer.
+ * broke. Every assertion states the *observed, intended* contract. A page has
+ * one address in each language, its route under the language's name, and it
+ * is served there and nowhere else. Every other spelling of that address is
+ * sent on to it in one step: the address without a language, the one with
+ * the parameter the language once stood in, another letter case, a slash at
+ * the end, the name of the page's file. A path with no page and no file
+ * behind it answers 404 (the application's not-found document for a person,
+ * plain text for a machine) and is not sent on. An address the site sends on
+ * leads to its page, and no step of a page's address is left without an
+ * answer.
  *
- * One more section holds what a search engine is told: the address a document
+ * One section holds what a search engine is told: the address a document
  * names for itself, the site map and what the worker serves at that address
- * agree, and both list the languages in one order, the default one first. The
- * site map gives a page the date the page gives itself. A page that asks to
- * stay out of indexes names no address of its own, as the not-found document
- * does, and the site map leaves it out.
+ * agree, and both list the languages in one order. The site map gives a page
+ * the date the page gives itself. A page that asks to stay out of indexes
+ * names no address of its own, as the not-found document does, and the site
+ * map leaves it out. The structured data of a page names the site at its
+ * root, a page under the language of the document, and a file where it lies.
+ *
+ * The section after it follows every link: what a document or an llms text
+ * names of the site is under the language it is written in, and is there
+ * when it is asked for.
  *
  * The last section is the exception to the first paragraph. The worker has an
  * answer for a file that is missing, and a whole build misses none. There the
@@ -59,7 +69,7 @@ import yaml from 'js-yaml';
 import { loadEnv } from 'vite';
 import { contentSecurityPolicy, NONCE_PLACEHOLDER, NONCE_SOURCE, PERMISSIONS_POLICY } from './lib/csp.js';
 import { buildRouteList, buildRouteMap } from './lib/route-sources.js';
-import { readSite } from './lib/site.js';
+import { addressIn, fileIn, isFilePath, readSite } from './lib/site.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '../..');
@@ -99,7 +109,8 @@ const ROUTES = buildRouteList(...ROUTER);
 // The folder each page is written in, by its route.
 const PAGES = buildRouteMap(...ROUTER);
 // What the site says of itself, from the files the build reads it from: its
-// address, its default language, the routes its site map leaves out and the
+// address, the language an address without one is sent to, the language a
+// file is named without, the routes its site map leaves out and the
 // addresses it sends on (src/local/site.json), and the languages it is served
 // in (the language module's languages.json). The address the not-found
 // document is rendered from and the fonts every document names are the
@@ -118,10 +129,12 @@ if (!HASHED_JS || !HASHED_CSS || !HASHED_WOFF2) {
 // ── Examples from the site ───────────────────────────────────────────────────
 // What the tests ask the worker for, picked from what the site has.
 
-// The language and the theme a visitor who has chosen none is served, and
-// the other ones a visitor may choose.
+// The languages the site is served in, the one an address that names none is
+// sent to, and another one.
+const LOCALES = SITE.locales;
 const DEFAULT = SITE.defaultLocale;
-const OTHER = SITE.locales.find((locale) => locale !== DEFAULT);
+const OTHER = LOCALES.find((locale) => locale !== DEFAULT);
+// The theme a visitor who has chosen none is served, and the other one.
 const { light: LIGHT, dark: DARK } = SITE.themes;
 // Names the site does not have: a language no site is served in, and a
 // language and a theme with a letter too many, which a match by the first
@@ -139,11 +152,13 @@ const PAGE = SUBPAGES[0] ?? '/';
 const UNDER = PAGE.replace(/\/$/, '');
 // The pages that ship an llms text (the committed llms/ folder of the page,
 // which the build copies), and the ones that do not.
-const hasText = (route) => SITE.locales.every((locale) => existsSync(path.join(PAGES.get(route), 'llms', `${locale}.txt`)));
+const hasText = (route) => LOCALES.every((locale) => existsSync(path.join(PAGES.get(route), 'llms', `${locale}.txt`)));
 const WITH_TEXT = SUBPAGES.filter(hasText);
 const WITHOUT_TEXT = SUBPAGES.filter((route) => !existsSync(path.join(PAGES.get(route), 'llms')));
 // An address no page and no file stands behind.
 const NOWHERE = '/no-page-stands-here';
+// The address of a page in a language, from the root of the site.
+const at = addressIn;
 
 if (!OTHER) {
   console.error('[test-worker] the suite asks for a second language: the site has no such example');
@@ -172,7 +187,7 @@ async function startServer() {
   const deadline = Date.now() + 45_000;
   while (Date.now() < deadline) {
     try {
-      await fetch(`${BASE}/`, { signal: AbortSignal.timeout(2000) });
+      await fetch(`${BASE}/`, { signal: AbortSignal.timeout(2000), redirect: 'manual' });
       return;
     } catch {
       await sleep(500);
@@ -218,6 +233,25 @@ function expect(cond, detail) {
 }
 
 const header = (r, name) => r.headers.get(name) || '';
+
+// What a test reads: a document, a text or a file. An answer that sends on
+// carries nothing, and a test that looked into it for what must not be there
+// would pass on its empty body. So whatever is read is asked for here, and an
+// address that sends on, or answers with nothing, fails the test that reads it.
+async function read(pathname, headers = {}) {
+  const r = await probe(pathname, headers);
+  expect(r.status < 300 || r.status >= 400, `${pathname}: sent on to ${header(r, 'location')} (${r.status}), nothing to read`);
+  expect(r.body !== '', `${pathname}: an empty answer (${r.status}), nothing to read`);
+  return r;
+}
+
+// An answer that sends on: where to, for how long, and asked again each time.
+function expectSentOn(r, asked, location, status = 308) {
+  expect(r.status === status, `${asked}: status ${r.status}, not ${status}`);
+  expect(header(r, 'location') === location, `${asked}: Location ${header(r, 'location') || 'none'}, not ${location}`);
+  expect(header(r, 'cache-control') === 'no-cache', `${asked}: Cache-Control ${header(r, 'cache-control')}`);
+}
+
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 // A document as the build wrote it: each response carries a nonce of its own,
 // and two answers are the same document when only that differs.
@@ -234,6 +268,8 @@ const themeOf = (r) => htmlTag(r).match(/\sdata-carbon-theme="([^"]*)"/)?.[1] ??
 const attributes = (text) => Object.fromEntries([...text.matchAll(/([\w:-]+)="([^"]*)"/g)].map((held) => [held[1], held[2]]));
 // The tags of a kind in a document, each as its attributes.
 const tags = (r, name) => [...r.body.matchAll(new RegExp(`<${name}\\b([^>]*)>`, 'g'))].map((tag) => attributes(tag[1]));
+// A text of a document as it was written: the build writes & as an entity.
+const plain = (text) => text.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&lt;/g, '<');
 
 async function test(name, fn) {
   try {
@@ -262,229 +298,330 @@ const section = (title) => console.log(`\n── ${title} ${'─'.repeat(Math.ma
 // ── The suite ────────────────────────────────────────────────────────────────
 
 async function run() {
-  section('0. Negotiation — locale (query → cookie → default), theme (cookie)');
+  section('0. The address — the language is its first part, the theme a cookie');
 
-  await test(`the default document is in ${DEFAULT} and ${LIGHT}, no-cache, Vary set`, async () => {
-    const r = await probe('/');
-    expect(r.status === 200, `status ${r.status}`);
-    expect(langOf(r) === DEFAULT, `the document is in ${langOf(r)}`);
-    expect(themeOf(r) === LIGHT, `the document is in the ${themeOf(r)} theme`);
-    expect(header(r, 'content-language') === DEFAULT, `Content-Language ${header(r, 'content-language')}`);
-    expect(header(r, 'cache-control') === 'no-cache', `Cache-Control ${header(r, 'cache-control')}`);
-    expect(header(r, 'vary') === 'Accept, Cookie', `Vary ${header(r, 'vary')}`);
+  await test(`the home page of each language is its document, in ${LIGHT}, no-cache, Vary set`, async () => {
+    for (const locale of LOCALES) {
+      const r = await read(at(locale, '/'));
+      expect(r.status === 200, `${locale}: status ${r.status}`);
+      expect(langOf(r) === locale, `${locale}: the document is in ${langOf(r)}`);
+      expect(themeOf(r) === LIGHT, `${locale}: the document is in the ${themeOf(r)} theme`);
+      expect(header(r, 'content-language') === locale, `${locale}: Content-Language ${header(r, 'content-language')}`);
+      expect(header(r, 'cache-control') === 'no-cache', `${locale}: Cache-Control ${header(r, 'cache-control')}`);
+      expect(header(r, 'vary') === 'Accept, Cookie', `${locale}: Vary ${header(r, 'vary')}`);
+    }
   });
 
-  await test('?locale= switches the document', async () => {
-    const r = await probe(`/?locale=${OTHER}`);
-    expect(langOf(r) === OTHER, `the document is in ${langOf(r)}`);
-    expect(header(r, 'content-language') === OTHER, `Content-Language ${header(r, 'content-language')}`);
+  await test(`an address that names no language serves no page: it is sent to ${DEFAULT}, for good`, async () => {
+    for (const route of ROUTES) expectSentOn(await probe(route), route, at(DEFAULT, route));
   });
 
-  await test('preferred_locale cookie switches the document', async () => {
-    const r = await probe('/', { cookie: `preferred_locale=${OTHER}` });
-    expect(langOf(r) === OTHER, `the document is in ${langOf(r)}`);
-    expect(header(r, 'content-language') === OTHER, `Content-Language ${header(r, 'content-language')}`);
+  await test('no cookie and no header of the visitor has a part in the language', async () => {
+    const visitor = { cookie: `preferred_locale=${OTHER}`, 'accept-language': `${OTHER},${OTHER}-US;q=0.9` };
+    for (const route of [...new Set(['/', PAGE])]) {
+      expectSentOn(await probe(route, visitor), route, at(DEFAULT, route));
+      const own = await read(at(DEFAULT, route));
+      const r = await read(at(DEFAULT, route), visitor);
+      expect(langOf(r) === DEFAULT, `${at(DEFAULT, route)}: the document is in ${langOf(r)}`);
+      expect(documentSha(r) === documentSha(own), `${at(DEFAULT, route)}: not the document every visitor is served`);
+    }
   });
 
-  await test('explicit query outranks the cookie', async () => {
-    const r = await probe(`/?locale=${DEFAULT}`, { cookie: `preferred_locale=${OTHER}` });
-    expect(langOf(r) === DEFAULT, `the query did not win: the document is in ${langOf(r)}`);
-    expect(header(r, 'content-language') === DEFAULT, `Content-Language ${header(r, 'content-language')}`);
+  await test('the parameter the language once stood in sends on to the page it meant', async () => {
+    for (const route of [...new Set(['/', PAGE])]) {
+      for (const locale of LOCALES) expectSentOn(await probe(`${route}?locale=${locale}`), `${route}?locale=${locale}`, at(locale, route));
+    }
+    // An address is read as it decodes: the parameter and its value written with an escape are the same ones.
+    const escaped = (text) => `%${text.charCodeAt(0).toString(16)}${text.slice(1)}`;
+    for (const asked of [`${PAGE}?${escaped('locale')}=${OTHER}`, `${PAGE}?locale=${escaped(OTHER)}`]) expectSentOn(await probe(asked), asked, at(OTHER, PAGE));
   });
 
-  await test('unknown query locale falls through to the cookie', async () => {
-    const r = await probe(`/?locale=${UNKNOWN}`, { cookie: `preferred_locale=${OTHER}` });
-    expect(langOf(r) === OTHER, `did not fall to the cookie: the document is in ${langOf(r)}`);
-    expect(header(r, 'content-language') === OTHER, `Content-Language ${header(r, 'content-language')}`);
+  await test('the old parameter with no language of the site in it leads to the default one', async () => {
+    for (const value of [UNKNOWN, LONGER_LOCALE, '', 'constructor']) {
+      expectSentOn(await probe(`${PAGE}?locale=${value}`), `${PAGE}?locale=${value}`, at(DEFAULT, PAGE));
+    }
+    expectSentOn(await probe(`${PAGE}?locale`), `${PAGE}?locale`, at(DEFAULT, PAGE));
   });
 
-  await test('unknown query locale without a cookie falls to the default', async () => {
-    const r = await probe(`/?locale=${UNKNOWN}`);
-    expect(langOf(r) === DEFAULT, `did not fall to the default: the document is in ${langOf(r)}`);
-    expect(header(r, 'content-language') === DEFAULT, `Content-Language ${header(r, 'content-language')}`);
+  await test('under a language the path decides: the old parameter is dropped', async () => {
+    for (const locale of LOCALES) {
+      const other = LOCALES.find((name) => name !== locale);
+      const asked = `${at(locale, PAGE)}?locale=${other}`;
+      expectSentOn(await probe(asked), asked, at(locale, PAGE));
+    }
   });
 
-  await test('malformed locale cookie falls to the default', async () => {
-    const r = await probe('/', { cookie: `preferred_locale=${LONGER_LOCALE}` });
-    expect(langOf(r) === DEFAULT, `the malformed cookie was honored: the document is in ${langOf(r)}`);
-    expect(header(r, 'content-language') === DEFAULT, `Content-Language ${header(r, 'content-language')}`);
+  await test('the rest of the query goes on as it came, not parsed and written again', async () => {
+    const rest = 'page=2&q=%41+b%20c&empty=&flag';
+    for (const [asked, location] of [
+      [`${PAGE}?${rest}`, `${at(DEFAULT, PAGE)}?${rest}`],
+      [`${PAGE}?locale=${OTHER}&${rest}`, `${at(OTHER, PAGE)}?${rest}`],
+      [`${PAGE}?page=2&locale=${OTHER}&q=%41+b%20c&empty=&flag`, `${at(OTHER, PAGE)}?${rest}`],
+      [`${at(OTHER, PAGE)}/?${rest}`, `${at(OTHER, PAGE)}?${rest}`],
+    ]) {
+      expectSentOn(await probe(asked), asked, location);
+    }
+    const kept = await read(`${at(OTHER, PAGE)}?${rest}`);
+    expect(kept.status === 200 && langOf(kept) === OTHER, `${at(OTHER, PAGE)}?${rest}: ${kept.status}, a document in ${langOf(kept)}`);
+  });
+
+  await test('a language in another letter case is a second spelling of the address', async () => {
+    for (const locale of LOCALES) {
+      for (const spelled of [locale.toUpperCase(), `${locale[0].toUpperCase()}${locale.slice(1)}`]) {
+        for (const route of [...new Set(['/', PAGE])]) {
+          const asked = route === '/' ? `/${spelled}` : `/${spelled}${route}`;
+          expectSentOn(await probe(asked), asked, at(locale, route));
+        }
+      }
+    }
+  });
+
+  await test('a slash at the end is a second spelling of the address, the home page of a language included', async () => {
+    for (const locale of LOCALES) {
+      for (const route of ROUTES) {
+        const asked = `${at(locale, route)}/`;
+        expectSentOn(await probe(asked), asked, at(locale, route));
+      }
+    }
+  });
+
+  await test('a first part that only begins like a language names none', async () => {
+    for (const asked of [`/${LONGER_LOCALE}`, `/${LONGER_LOCALE}${UNDER}`, `/${UNKNOWN}${UNDER}`]) {
+      const r = await read(asked);
+      expect(r.status === 404, `${asked}: status ${r.status}`);
+    }
   });
 
   await test('preferred_theme cookie switches the document', async () => {
-    const r = await probe('/', { cookie: `preferred_theme=${DARK}` });
+    const r = await read(at(DEFAULT, '/'), { cookie: `preferred_theme=${DARK}` });
     expect(themeOf(r) === DARK, `the document is in the ${themeOf(r)} theme`);
   });
 
   await test('malformed theme cookie falls to the default, not a prefix match', async () => {
-    const r = await probe('/', { cookie: `preferred_theme=${LONGER_THEME}` });
+    const r = await read(at(DEFAULT, '/'), { cookie: `preferred_theme=${LONGER_THEME}` });
     expect(themeOf(r) === LIGHT, `${LONGER_THEME} was prefix-matched: the document is in the ${themeOf(r)} theme`);
   });
 
-  await test('theme and locale combine', async () => {
-    const r = await probe('/', { cookie: `preferred_theme=${DARK}; preferred_locale=${OTHER}` });
-    expect(themeOf(r) === DARK, `the theme is lost: the document is in the ${themeOf(r)} theme`);
-    expect(langOf(r) === OTHER, `the locale is lost: the document is in ${langOf(r)}`);
-  });
-
   await test('the theme has no lever in the query', async () => {
-    const r = await probe(`/?theme=${DARK}`);
+    const r = await read(`${at(DEFAULT, '/')}?theme=${DARK}`);
     expect(themeOf(r) === LIGHT, `the document is in the ${themeOf(r)} theme`);
   });
 
-  await testIf(SUBPAGES.length > 0, ONE_PAGE, 'a locale and a theme the site does not have leave a subpage as it is', async () => {
+  await testIf(SUBPAGES.length > 0, ONE_PAGE, 'a theme the site does not have, and a query it does not read, leave a subpage as it is', async () => {
     // The home page hides such a value: the asset store answers a file it does
     // not hold with the home document. A subpage shows it.
-    const plain = await probe(PAGE);
-    for (const [asked, cookie] of [[`${PAGE}?locale=${UNKNOWN}`, ''], [PAGE, `preferred_locale=${LONGER_LOCALE}`], [PAGE, `preferred_theme=${LONGER_THEME}`]]) {
-      const r = await probe(asked, cookie ? { cookie } : {});
-      const what = `${asked} ${cookie}`.trim();
-      expect(r.status === 200, `${what}: status ${r.status}`);
-      expect(documentSha(r) === documentSha(plain), `${what}: not the document the page serves by default`);
-      expect(header(r, 'content-language') === DEFAULT, `${what}: Content-Language ${header(r, 'content-language')}`);
+    for (const locale of LOCALES) {
+      const own = await read(at(locale, PAGE));
+      for (const [asked, cookie] of [[at(locale, PAGE), `preferred_theme=${LONGER_THEME}`], [`${at(locale, PAGE)}?theme=${DARK}&lang=${UNKNOWN}`, '']]) {
+        const r = await read(asked, cookie ? { cookie } : {});
+        const what = `${asked} ${cookie}`.trim();
+        expect(r.status === 200, `${what}: status ${r.status}`);
+        expect(documentSha(r) === documentSha(own), `${what}: not the document the page serves by default`);
+        expect(header(r, 'content-language') === locale, `${what}: Content-Language ${header(r, 'content-language')}`);
+      }
     }
   });
 
-  section('1. llms endpoints — negotiated markdown, explicit 404 on a miss');
+  section('1. llms endpoints — markdown under the language, explicit 404 on a miss');
 
-  await test('/llms-full.txt serves markdown with the default locale', async () => {
-    const r = await probe('/llms-full.txt');
-    expect(r.status === 200, `status ${r.status}`);
-    expect(header(r, 'content-type').startsWith('text/markdown'), header(r, 'content-type'));
-    expect(header(r, 'content-language') === DEFAULT, `Content-Language ${header(r, 'content-language')}`);
-    expect(header(r, 'cache-control') === 'no-cache', `Cache-Control ${header(r, 'cache-control')}`);
-    expect(header(r, 'vary') === 'Accept, Cookie', `Vary ${header(r, 'vary')}`);
+  // The two texts of the whole site: the index the home page ships, and every
+  // page in one file.
+  const WHOLE = ['/llms-full.txt', ...(hasText('/') ? ['/llms.txt'] : [])];
+
+  await test('the texts of the whole site are served under each language, as markdown', async () => {
+    for (const name of WHOLE) {
+      const bodies = new Set();
+      for (const locale of LOCALES) {
+        const r = await read(`/${locale}${name}`);
+        expect(r.status === 200, `/${locale}${name}: status ${r.status}`);
+        expect(header(r, 'content-type').startsWith('text/markdown'), `/${locale}${name}: ${header(r, 'content-type')}`);
+        expect(header(r, 'content-language') === locale, `/${locale}${name}: Content-Language ${header(r, 'content-language')}`);
+        expect(header(r, 'cache-control') === 'no-cache', `/${locale}${name}: Cache-Control ${header(r, 'cache-control')}`);
+        expect(header(r, 'vary') === 'Accept, Cookie', `/${locale}${name}: Vary ${header(r, 'vary')}`);
+        expect(!/^\s*<!doctype/i.test(r.body), `/${locale}${name}: the body is the HTML shell`);
+        bodies.add(sha(r.body));
+      }
+      expect(bodies.size === LOCALES.length, `${name}: ${bodies.size} distinct texts for ${LOCALES.length} languages`);
+    }
   });
 
-  await test('/llms-full.txt?locale= is a different document', async () => {
-    const own = await probe('/llms-full.txt');
-    const other = await probe(`/llms-full.txt?locale=${OTHER}`);
-    expect(header(other, 'content-language') === OTHER, `Content-Language ${header(other, 'content-language')}`);
-    expect(sha(own.body) !== sha(other.body), `the bodies in ${DEFAULT} and ${OTHER} are identical`);
+  await test(`at the root they stand too, where an agent looks first, in ${DEFAULT}`, async () => {
+    for (const name of WHOLE) {
+      const r = await read(name);
+      const own = await read(`/${DEFAULT}${name}`);
+      expect(r.status === 200, `${name}: status ${r.status}`);
+      expect(header(r, 'content-type').startsWith('text/markdown'), `${name}: ${header(r, 'content-type')}`);
+      expect(header(r, 'content-language') === DEFAULT, `${name}: Content-Language ${header(r, 'content-language')}`);
+      expect(sha(r.body) === sha(own.body), `${name}: not the text of /${DEFAULT}${name}`);
+      const visited = await read(name, { cookie: `preferred_locale=${OTHER}`, 'accept-language': OTHER });
+      expect(header(visited, 'content-language') === DEFAULT, `${name}: a cookie or a header changed its language to ${header(visited, 'content-language')}`);
+    }
   });
 
-  await test('the locale cookie reaches llms too', async () => {
-    const r = await probe('/llms-full.txt', { cookie: `preferred_locale=${OTHER}` });
-    expect(header(r, 'content-language') === OTHER, `Content-Language ${header(r, 'content-language')}`);
+  await test('the old parameter on a text of the whole site sends on to the text it meant', async () => {
+    for (const name of WHOLE) {
+      for (const locale of LOCALES) expectSentOn(await probe(`${name}?locale=${locale}`), `${name}?locale=${locale}`, `/${locale}${name}`);
+      // No language of the site: the root file, without the parameter.
+      expectSentOn(await probe(`${name}?locale=${UNKNOWN}&v=1`), `${name}?locale=${UNKNOWN}&v=1`, `${name}?v=1`);
+      expectSentOn(await probe(`/${OTHER}${name}?locale=${DEFAULT}`), `/${OTHER}${name}?locale=${DEFAULT}`, `/${OTHER}${name}`);
+      expectSentOn(await probe(`/${OTHER.toUpperCase()}${name}`), `/${OTHER.toUpperCase()}${name}`, `/${OTHER}${name}`);
+    }
   });
 
-  await test('unknown ?locale on llms falls to the default', async () => {
-    const r = await probe(`/llms-full.txt?locale=${UNKNOWN}`);
-    expect(header(r, 'content-language') === DEFAULT, `Content-Language ${header(r, 'content-language')}`);
-  });
-
-  await testIf(hasText('/'), 'the home page ships no llms text', 'root /llms.txt maps to the home page dump', async () => {
-    const r = await probe('/llms.txt');
-    expect(r.status === 200, `status ${r.status}`);
-    expect(header(r, 'content-type').startsWith('text/markdown'), header(r, 'content-type'));
-  });
-
-  await testIf(WITH_TEXT.length > 0, 'no page beside the home page ships an llms text', 'a page that ships an llms text serves it at its own llms.txt', async () => {
+  await testIf(WITH_TEXT.length > 0, 'no page beside the home page ships an llms text', 'a page that ships an llms text serves it under each language, at the page\'s address with /llms.txt', async () => {
     for (const route of WITH_TEXT) {
-      const r = await probe(`${route}/llms.txt`);
-      expect(r.status === 200, `${route}: status ${r.status}`);
-      expect(header(r, 'content-type').startsWith('text/markdown'), `${route}: ${header(r, 'content-type')}`);
+      for (const locale of LOCALES) {
+        const asked = `${at(locale, route)}/llms.txt`;
+        const r = await read(asked);
+        expect(r.status === 200, `${asked}: status ${r.status}`);
+        expect(header(r, 'content-type').startsWith('text/markdown'), `${asked}: ${header(r, 'content-type')}`);
+        expect(header(r, 'content-language') === locale, `${asked}: Content-Language ${header(r, 'content-language')}`);
+      }
     }
   });
 
-  await testIf(WITHOUT_TEXT.length > 0, 'every page ships an llms text', 'a route without llms/ answers a real 404, not the shell', async () => {
+  await testIf(WITH_TEXT.length > 0, 'no page beside the home page ships an llms text', 'the text of a page asked for without a language, or by a second spelling of the page, is sent on in one step', async () => {
+    for (const route of WITH_TEXT) {
+      for (const [asked, location] of [
+        [`${route}/llms.txt`, `${at(DEFAULT, route)}/llms.txt`],
+        [`${route}/llms.txt?locale=${OTHER}`, `${at(OTHER, route)}/llms.txt`],
+        [`${at(OTHER, route)}/llms.txt?locale=${DEFAULT}&v=1`, `${at(OTHER, route)}/llms.txt?v=1`],
+        [`/${OTHER.toUpperCase()}${route.toUpperCase()}/llms.txt`, `${at(OTHER, route)}/llms.txt`],
+        [`${at(OTHER, route)}/index.html/llms.txt`, `${at(OTHER, route)}/llms.txt`],
+        [`${at(OTHER, route)}//llms.txt`, `${at(OTHER, route)}/llms.txt`],
+      ]) {
+        expectSentOn(await probe(asked), asked, location);
+      }
+    }
+    for (const name of WHOLE) expectSentOn(await probe(`/${OTHER}/${name}`), `/${OTHER}/${name}`, `/${OTHER}${name}`);
+  });
+
+  await testIf(WITHOUT_TEXT.length > 0, 'every page ships an llms text', 'a route without llms/ answers a real 404, not the shell, and is not sent on to one', async () => {
     for (const route of WITHOUT_TEXT) {
-      const r = await probe(`${route}/llms.txt`);
-      expect(r.status === 404, `${route}: status ${r.status}`);
-      expect(header(r, 'content-type').startsWith('text/plain'), `${route}: ${header(r, 'content-type')}`);
+      for (const asked of [`${at(OTHER, route)}/llms.txt`, `${route}/llms.txt`, `${route}/llms.txt?locale=${OTHER}`]) {
+        const r = await probe(asked);
+        expect(r.status === 404, `${asked}: status ${r.status}`);
+        expect(header(r, 'content-type').startsWith('text/plain'), `${asked}: ${header(r, 'content-type')}`);
+      }
     }
   });
 
   await test('an unknown route follows the same 404 rule', async () => {
-    const r = await probe(`${NOWHERE}/llms.txt`);
-    expect(r.status === 404, `status ${r.status}`);
-  });
-
-  await test('llms bodies are markdown, never the HTML shell', async () => {
-    const r = await probe('/llms-full.txt');
-    expect(!/^\s*<!doctype/i.test(r.body), 'body is the HTML shell');
+    for (const asked of [`${NOWHERE}/llms.txt`, `${at(OTHER, NOWHERE)}/llms.txt`, `${at(OTHER, PAGE)}/llms-full.txt`]) {
+      const r = await probe(asked);
+      expect(r.status === 404, `${asked}: status ${r.status}`);
+      expect(header(r, 'content-type').startsWith('text/plain'), `${asked}: ${header(r, 'content-type')}`);
+    }
   });
 
   section('2. The route — every page of the site, and the second spellings of its address');
 
-  await test(`each of the ${ROUTES.length} routes of the site answers 200 with a document of its own`, async () => {
+  await test(`each of the ${ROUTES.length} routes of the site answers 200 under each language, with a document of its own in that language`, async () => {
     expect(ROUTES.length > 0, 'the router names no route');
-    const titles = new Set();
-    for (const route of ROUTES) {
-      const r = await probe(route);
-      expect(r.status === 200, `${route}: status ${r.status}`);
-      expect(!r.body.includes('error-page-section'), `${route}: the not-found document`);
-      titles.add(r.body.match(/<title>([^<]*)<\/title>/)?.[1]);
+    for (const locale of LOCALES) {
+      const titles = new Set();
+      for (const route of ROUTES) {
+        const r = await read(at(locale, route));
+        expect(r.status === 200, `${at(locale, route)}: status ${r.status}`);
+        expect(langOf(r) === locale, `${at(locale, route)}: the document is in ${langOf(r)}`);
+        expect(header(r, 'content-language') === locale, `${at(locale, route)}: Content-Language ${header(r, 'content-language')}`);
+        expect(!r.body.includes('error-page-section'), `${at(locale, route)}: the not-found document`);
+        titles.add(r.body.match(/<title>([^<]*)<\/title>/)?.[1]);
+      }
+      expect(titles.size === ROUTES.length, `${locale}: ${titles.size} distinct titles for ${ROUTES.length} routes`);
     }
-    expect(titles.size === ROUTES.length, `${titles.size} distinct titles for ${ROUTES.length} routes`);
   });
 
-  await test('/index.html redirects to /, stamped no-cache', async () => {
-    const r = await probe('/index.html');
-    expect(r.status === 308, `status ${r.status}`);
-    expect(header(r, 'location') === '/', `Location ${header(r, 'location')}`);
-    expect(header(r, 'cache-control') === 'no-cache', `Cache-Control ${header(r, 'cache-control')}`);
+  await test('the home page asked for by its file is sent to the home page', async () => {
+    expectSentOn(await probe('/index.html'), '/index.html', at(DEFAULT, '/'));
+    for (const locale of LOCALES) expectSentOn(await probe(`/${locale}/index.html`), `/${locale}/index.html`, at(locale, '/'));
   });
 
-  await testIf(SUBPAGES.length > 0, ONE_PAGE, 'a page asked for by its file redirects to the page', async () => {
+  await testIf(SUBPAGES.length > 0, ONE_PAGE, 'a page asked for by its file is sent to the page', async () => {
     for (const page of SUBPAGES) {
-      for (const asked of [`${page}/index.html`, `${page}.html`]) {
-        const r = await probe(asked);
-        expect(r.status === 308, `${asked}: status ${r.status}`);
-        expect(header(r, 'location') === page, `${asked}: Location ${header(r, 'location')}`);
+      for (const file of [`${page}/index.html`, `${page}.html`]) {
+        expectSentOn(await probe(file), file, at(DEFAULT, page));
+        expectSentOn(await probe(`/${OTHER}${file}`), `/${OTHER}${file}`, at(OTHER, page));
       }
     }
   });
 
-  await testIf(SUBPAGES.length > 0, ONE_PAGE, 'a route in another letter case redirects to the route', async () => {
+  await testIf(SUBPAGES.length > 0, ONE_PAGE, 'a route in another letter case is sent to the route', async () => {
     for (const page of SUBPAGES) {
-      const asked = page.toUpperCase();
-      const r = await probe(asked);
-      expect(r.status === 308, `${asked}: status ${r.status}`);
-      expect(header(r, 'location') === page, `${asked}: Location ${header(r, 'location')}`);
+      const spelled = page.toUpperCase();
+      expectSentOn(await probe(spelled), spelled, at(DEFAULT, page));
+      expectSentOn(await probe(`/${OTHER}${spelled}`), `/${OTHER}${spelled}`, at(OTHER, page));
     }
   });
 
-  await test('a redirect keeps the query string', async () => {
-    const r = await probe(`${UNDER}/index.html?locale=${OTHER}`);
-    expect(r.status === 308, `status ${r.status}`);
-    expect(header(r, 'location') === `${PAGE}?locale=${OTHER}`, `Location ${header(r, 'location')}`);
+  await testIf(SUBPAGES.length > 0, ONE_PAGE, 'every second spelling at once is still one step, and the page is there', async () => {
+    for (const page of SUBPAGES) {
+      const asked = `/${OTHER.toUpperCase()}${page.toUpperCase()}/INDEX.HTML?locale=${DEFAULT}&page=2`;
+      const r = await probe(asked);
+      expectSentOn(r, asked, `${at(OTHER, page)}?page=2`);
+      const there = await read(header(r, 'location'));
+      expect(there.status === 200 && langOf(there) === OTHER, `${header(r, 'location')}: ${there.status}, a document in ${langOf(there)}`);
+    }
   });
 
   const SENT = SITE.redirects;
   const NONE_SENT = 'the site sends no address on';
-  await testIf(SENT.length > 0, NONE_SENT, `each of the ${SENT.length} addresses the site sends on leads to its page, for good or for now as listed`, async () => {
+  await testIf(SENT.length > 0, NONE_SENT, `each of the ${SENT.length} addresses the site sends on leads to its page in one step, for good or for now as listed`, async () => {
     for (const { from, to, status } of SENT) {
-      for (const asked of [from, `${from}/`, from.toUpperCase(), `${from}?locale=${OTHER}`]) {
+      for (const [asked, location] of [
+        [from, at(DEFAULT, to)],
+        [`${from}/`, at(DEFAULT, to)],
+        [from.toUpperCase(), at(DEFAULT, to)],
+        [`${from}?locale=${OTHER}`, at(OTHER, to)],
+        [`${from}?locale=${OTHER}&page=2`, `${at(OTHER, to)}?page=2`],
+        ...LOCALES.flatMap((locale) => [
+          [`/${locale}${from}`, at(locale, to)],
+          [`/${locale}${from}/`, at(locale, to)],
+          [`/${locale.toUpperCase()}${from.toUpperCase()}`, at(locale, to)],
+        ]),
+      ]) {
         const r = await probe(asked);
-        const location = `${to}${asked.includes('?') ? `?locale=${OTHER}` : ''}`;
-        expect(r.status === status, `${asked}: status ${r.status}, not ${status}`);
-        expect(header(r, 'location') === location, `${asked}: Location ${header(r, 'location')}, not ${location}`);
-        expect(header(r, 'cache-control') === 'no-cache', `${asked}: Cache-Control ${header(r, 'cache-control')}`);
+        expectSentOn(r, asked, location, status);
+        const there = await read(location);
+        expect(there.status === 200, `${asked}: sent on to ${location}, which answers ${there.status}`);
       }
     }
   });
 
-  await testIf(SENT.length > 0, NONE_SENT, 'the llms text of such an address is sent on with it', async () => {
-    for (const { from, to, status } of SENT) {
-      const r = await probe(`${from}/llms.txt?locale=${OTHER}`);
-      const location = `${to === '/' ? '' : to}/llms.txt?locale=${OTHER}`;
-      expect(r.status === status, `${from}/llms.txt: status ${r.status}, not ${status}`);
-      expect(header(r, 'location') === location, `${from}/llms.txt: Location ${header(r, 'location')}, not ${location}`);
+  await testIf(SENT.some(({ to }) => hasText(to)), 'no address the site sends on leads to a page with an llms text', 'the llms text of such an address is sent on with it, in the same one step', async () => {
+    for (const { from, to, status } of SENT.filter((sent) => hasText(sent.to))) {
+      for (const [asked, location] of [
+        [`${from}/llms.txt`, `${at(DEFAULT, to)}/llms.txt`],
+        [`${from}/llms.txt?locale=${OTHER}`, `${at(OTHER, to)}/llms.txt`],
+        [`/${OTHER}${from}/llms.txt`, `${at(OTHER, to)}/llms.txt`],
+      ]) {
+        const r = await probe(asked);
+        expectSentOn(r, asked, location, status);
+        const there = await read(location);
+        expect(there.status === 200 && header(there, 'content-language') === location.split('/')[1], `${asked}: sent on to ${location}, which answers ${there.status} in ${header(there, 'content-language')}`);
+      }
     }
   });
 
   // A visitor who cuts the end off an address asks for the step above it.
   const STEPS = [...new Set(SUBPAGES.flatMap((route) => route.split('/').slice(2).map((_, index) => route.split('/').slice(0, index + 2).join('/'))))];
-  await testIf(STEPS.length > 0, 'no page stands below another step', `each of the ${STEPS.length} steps above a page is a page, or leads to one`, async () => {
-    for (const step of STEPS) {
-      const r = await probe(step);
-      expect([200, 307, 308].includes(r.status), `${step}: status ${r.status}`);
+  await testIf(STEPS.length > 0, 'no page stands below another step', `each of the ${STEPS.length} steps above a page is a page, or leads to one, under each language`, async () => {
+    for (const locale of LOCALES) {
+      for (const step of STEPS) {
+        const r = await probe(at(locale, step));
+        expect([200, 307, 308].includes(r.status), `${at(locale, step)}: status ${r.status}`);
+        if (r.status !== 200) {
+          const there = await read(header(r, 'location'));
+          expect(there.status === 200 && langOf(there) === locale, `${at(locale, step)}: sent on to ${header(r, 'location')}, which answers ${there.status} in ${langOf(there)}`);
+        }
+      }
     }
   });
 
   await test('an .html address with no page behind it is a 404, a variant file by its name included', async () => {
-    for (const asked of ['/no-such.html', `${UNDER}/index.${OTHER}.html`, `/index.${DARK}.html`]) {
-      const r = await probe(asked);
+    const variants = [`${UNDER}/${fileIn(SITE, 'index', OTHER, 'html')}`, `${UNDER}/${fileIn(SITE, 'index', DEFAULT, 'html')}`, `/index.${DARK}.html`].filter((file) => !file.endsWith('/index.html'));
+    for (const asked of ['/no-such.html', `/${OTHER}/no-such.html`, ...variants, ...variants.map((file) => `/${OTHER}${file}`), `/${OTHER}.html`]) {
+      const r = await read(asked);
       expect(r.status === 404, `${asked}: status ${r.status}`);
     }
   });
@@ -492,31 +629,33 @@ async function run() {
   section('3. Static files — immutable hashes, a protocol 404 for every miss');
 
   await test('hashed js is immutable for a year', async () => {
-    const r = await probe(HASHED_JS);
+    const r = await read(HASHED_JS);
     expect(r.status === 200, `status ${r.status}`);
     expect(header(r, 'cache-control') === 'public, max-age=31536000, immutable', header(r, 'cache-control'));
   });
 
   await test('hashed css is immutable for a year', async () => {
-    const r = await probe(HASHED_CSS);
+    const r = await read(HASHED_CSS);
     expect(r.status === 200, `status ${r.status}`);
     expect(header(r, 'cache-control') === 'public, max-age=31536000, immutable', header(r, 'cache-control'));
   });
 
   await test('hashed woff2 is immutable for a year', async () => {
-    const r = await probe(`/assets/${HASHED_WOFF2}`);
+    const r = await read(`/assets/${HASHED_WOFF2}`);
     expect(r.status === 200, `status ${r.status}`);
     expect(header(r, 'cache-control') === 'public, max-age=31536000, immutable', header(r, 'cache-control'));
   });
 
-  await test('a query string does not change asset routing', async () => {
-    const r = await probe(`${HASHED_JS}?cb=12345`);
-    expect(r.status === 200, `status ${r.status}`);
-    expect(header(r, 'cache-control') === 'public, max-age=31536000, immutable', header(r, 'cache-control'));
+  await test('a query string does not change asset routing, the old parameter of the language included', async () => {
+    for (const asked of [`${HASHED_JS}?cb=12345`, `${HASHED_JS}?locale=${OTHER}`]) {
+      const r = await read(asked);
+      expect(r.status === 200, `${asked}: status ${r.status}`);
+      expect(header(r, 'cache-control') === 'public, max-age=31536000, immutable', `${asked}: ${header(r, 'cache-control')}`);
+    }
   });
 
   await test('a file asked for again with its ETag is a 304, the cache policy still on it', async () => {
-    const first = await probe(HASHED_JS);
+    const first = await read(HASHED_JS);
     const etag = header(first, 'etag');
     expect(etag !== '', 'the file carries no ETag');
     const again = await probe(HASHED_JS, { 'if-none-match': etag });
@@ -526,117 +665,129 @@ async function run() {
   });
 
   await test('a missing /assets/ js is a real 404 and never cached', async () => {
-    const r = await probe('/assets/missing-AAAAAAAA.js');
+    const r = await read('/assets/missing-AAAAAAAA.js');
     expect(r.status === 404, `status ${r.status}`);
     expect(header(r, 'content-type').startsWith('text/plain'), header(r, 'content-type'));
     expect(header(r, 'cache-control') === 'no-store', `Cache-Control ${header(r, 'cache-control')}`);
   });
 
   await test('a missing /assets/ css follows the same rule', async () => {
-    const r = await probe('/assets/missing-AAAAAAAA.css');
+    const r = await read('/assets/missing-AAAAAAAA.css');
     expect(r.status === 404, `status ${r.status}`);
     expect(header(r, 'cache-control') === 'no-store', `Cache-Control ${header(r, 'cache-control')}`);
   });
 
   for (const missing of ['/no-such-image.png', '/no-such.txt', '/wp-login.php', '/.env', '/.well-known/security.txt']) {
     await test(`a missing file outside /assets/ is a real 404 too: ${missing}`, async () => {
-      const r = await probe(missing);
+      const r = await read(missing);
       expect(r.status === 404, `status ${r.status}`);
       expect(header(r, 'content-type').startsWith('text/plain'), header(r, 'content-type'));
       expect(header(r, 'cache-control') === 'no-store', `Cache-Control ${header(r, 'cache-control')}`);
     });
   }
 
+  await test('a file is served at its own path: under a language it is a miss, not sent on', async () => {
+    for (const asked of [`/${OTHER}${HASHED_JS}`, `/${OTHER}/favicon.svg`, `/${DEFAULT}/robots.txt`, `/${OTHER}/sitemap.xml`]) {
+      const r = await read(asked);
+      expect(r.status === 404, `${asked}: status ${r.status}`);
+      expect(header(r, 'content-type').startsWith('text/plain'), `${asked}: ${header(r, 'content-type')}`);
+    }
+  });
+
   await test('favicon.svg revalidates (not hashed, not immutable)', async () => {
-    const r = await probe('/favicon.svg');
+    const r = await read('/favicon.svg');
     expect(r.status === 200, `status ${r.status}`);
     expect(header(r, 'cache-control') === 'no-cache', `Cache-Control ${header(r, 'cache-control')}`);
   });
 
   await test('robots.txt is a file, not an llms endpoint', async () => {
-    const r = await probe('/robots.txt');
+    const r = await read('/robots.txt');
     expect(r.status === 200, `status ${r.status}`);
     expect(header(r, 'content-type').startsWith('text/plain'), header(r, 'content-type'));
     expect(header(r, 'cache-control') === 'no-cache', `Cache-Control ${header(r, 'cache-control')}`);
   });
 
   await test('sitemap.xml revalidates', async () => {
-    const r = await probe('/sitemap.xml');
+    const r = await read('/sitemap.xml');
     expect(r.status === 200, `status ${r.status}`);
     expect(header(r, 'cache-control') === 'no-cache', `Cache-Control ${header(r, 'cache-control')}`);
   });
 
   await test('manifest.json revalidates', async () => {
-    const r = await probe('/manifest.json');
+    const r = await read('/manifest.json');
     expect(r.status === 200, `status ${r.status}`);
     expect(header(r, 'cache-control') === 'no-cache', `Cache-Control ${header(r, 'cache-control')}`);
   });
 
+  await test('the file the worker reads a text from is a file like any other, where the chat reads it', async () => {
+    for (const locale of LOCALES) {
+      const r = await read(`/llms-full/${locale}.txt`);
+      expect(r.status === 200, `/llms-full/${locale}.txt: status ${r.status}`);
+      expect(!/^\s*<!doctype/i.test(r.body), `/llms-full/${locale}.txt: the body is the HTML shell`);
+    }
+  });
+
   section('4. Markdown negotiation — the same URL, a second representation');
 
-  await testIf(WITH_TEXT.length > 0, 'no page beside the home page ships an llms text', 'Accept: text/markdown turns a page into its llms text', async () => {
+  await testIf(WITH_TEXT.length > 0, 'no page beside the home page ships an llms text', 'Accept: text/markdown turns a page into its llms text, in the language of its address', async () => {
     for (const route of WITH_TEXT) {
-      const r = await probe(route, { accept: 'text/markdown' });
-      expect(r.status === 200, `${route}: status ${r.status}`);
-      expect(header(r, 'content-type').startsWith('text/markdown'), `${route}: ${header(r, 'content-type')}`);
+      for (const locale of LOCALES) {
+        const r = await read(at(locale, route), { accept: 'text/markdown', cookie: `preferred_locale=${LOCALES.find((name) => name !== locale)}` });
+        const text = await read(`${at(locale, route)}/llms.txt`);
+        expect(r.status === 200, `${at(locale, route)}: status ${r.status}`);
+        expect(header(r, 'content-type').startsWith('text/markdown'), `${at(locale, route)}: ${header(r, 'content-type')}`);
+        expect(header(r, 'content-language') === locale, `${at(locale, route)}: Content-Language ${header(r, 'content-language')}`);
+        expect(sha(r.body) === sha(text.body), `${at(locale, route)}: not the text of ${at(locale, route)}/llms.txt`);
+      }
     }
   });
 
   await testIf(hasText('/'), 'the home page ships no llms text', 'the home page has its markdown too', async () => {
-    const r = await probe('/', { accept: 'text/markdown' });
-    expect(r.status === 200, `status ${r.status}`);
-    expect(header(r, 'content-type').startsWith('text/markdown'), header(r, 'content-type'));
-  });
-
-  await testIf(WITH_TEXT.length > 0, 'no page beside the home page ships an llms text', 'the markdown representation negotiates locale too', async () => {
-    for (const route of WITH_TEXT) {
-      const r = await probe(route, { accept: 'text/markdown', cookie: `preferred_locale=${OTHER}` });
-      expect(header(r, 'content-type').startsWith('text/markdown'), `${route}: ${header(r, 'content-type')}`);
-      expect(header(r, 'content-language') === OTHER, `${route}: Content-Language ${header(r, 'content-language')}`);
+    for (const locale of LOCALES) {
+      const r = await read(at(locale, '/'), { accept: 'text/markdown' });
+      expect(r.status === 200, `${at(locale, '/')}: status ${r.status}`);
+      expect(header(r, 'content-type').startsWith('text/markdown'), `${at(locale, '/')}: ${header(r, 'content-type')}`);
+      expect(header(r, 'content-language') === locale, `${at(locale, '/')}: Content-Language ${header(r, 'content-language')}`);
     }
   });
 
+  await test('an agent that asks an address without a language for markdown is sent on like anyone', async () => {
+    expectSentOn(await probe(PAGE, { accept: 'text/markdown' }), PAGE, at(DEFAULT, PAGE));
+  });
+
   await test('Accept: text/html keeps the page HTML', async () => {
-    const r = await probe(WITH_TEXT[0] ?? PAGE, { accept: 'text/html' });
+    const r = await read(at(DEFAULT, WITH_TEXT[0] ?? PAGE), { accept: 'text/html' });
     expect(header(r, 'content-type').startsWith('text/html'), header(r, 'content-type'));
   });
 
   await test('Accept: */* means no preference — HTML stays primary', async () => {
-    const r = await probe(WITH_TEXT[0] ?? PAGE, { accept: '*/*' });
+    const r = await read(at(DEFAULT, WITH_TEXT[0] ?? PAGE), { accept: '*/*' });
     expect(header(r, 'content-type').startsWith('text/html'), header(r, 'content-type'));
   });
 
   await testIf(WITHOUT_TEXT.length > 0, 'every page ships an llms text', 'a route without llms/ falls through to HTML instead of 406', async () => {
     for (const route of WITHOUT_TEXT) {
-      const r = await probe(route, { accept: 'text/markdown' });
-      expect(r.status === 200, `${route}: status ${r.status}`);
-      expect(header(r, 'content-type').startsWith('text/html'), `${route}: ${header(r, 'content-type')}`);
+      const r = await read(at(OTHER, route), { accept: 'text/markdown' });
+      expect(r.status === 200, `${at(OTHER, route)}: status ${r.status}`);
+      expect(header(r, 'content-type').startsWith('text/html'), `${at(OTHER, route)}: ${header(r, 'content-type')}`);
+      expect(langOf(r) === OTHER, `${at(OTHER, route)}: the document is in ${langOf(r)}`);
     }
   });
 
-  section('5. The document — variant chain');
+  section('5. The document — one for each page, language and theme');
 
-  await test('a real route resolves its variant', async () => {
-    const r = await probe(PAGE);
-    expect(r.status === 200, `status ${r.status}`);
-    expect(langOf(r) === DEFAULT, `the document is in ${langOf(r)}`);
-  });
-
-  await testIf(SUBPAGES.length > 0, ONE_PAGE, 'a trailing slash is the same page', async () => {
-    for (const page of SUBPAGES) {
-      const plain = await probe(page);
-      const r = await probe(`${page}/`);
-      expect(r.status === 200, `${page}/: status ${r.status}`);
-      expect(documentSha(r) === documentSha(plain), `${page}/: not the document of ${page}`);
-    }
-  });
-
-  await testIf(SUBPAGES.length > 0, ONE_PAGE, 'the full matrix resolves: the other theme and the other language on every subpage', async () => {
-    for (const page of SUBPAGES) {
-      const r = await probe(page, { cookie: `preferred_theme=${DARK}; preferred_locale=${OTHER}` });
-      expect(themeOf(r) === DARK, `${page}: the theme is lost: the document is in the ${themeOf(r)} theme`);
-      expect(langOf(r) === OTHER, `${page}: the locale is lost: the document is in ${langOf(r)}`);
-      expect(header(r, 'content-language') === OTHER, `${page}: Content-Language ${header(r, 'content-language')}`);
+  await test('the full matrix resolves: every page, in each language and each theme', async () => {
+    for (const route of ROUTES) {
+      for (const locale of LOCALES) {
+        for (const theme of [LIGHT, DARK]) {
+          const r = await read(at(locale, route), { cookie: `preferred_theme=${theme}; preferred_locale=${LOCALES.find((name) => name !== locale)}` });
+          const what = `${at(locale, route)} in ${theme}`;
+          expect(r.status === 200, `${what}: status ${r.status}`);
+          expect(themeOf(r) === theme, `${what}: the theme is lost: the document is in the ${themeOf(r)} theme`);
+          expect(langOf(r) === locale, `${what}: the language is lost: the document is in ${langOf(r)}`);
+          expect(header(r, 'content-language') === locale, `${what}: Content-Language ${header(r, 'content-language')}`);
+        }
+      }
     }
   });
 
@@ -644,19 +795,23 @@ async function run() {
   // the page and its style sheets. The not-found document is no page of the
   // router, so it names only what every document of the site does.
   const named = (r, rel) => tags(r, 'link').filter((link) => link.rel === rel).map((link) => link.href);
-  const shell = await probe(NOWHERE);
+  const shell = await read(at(DEFAULT, NOWHERE));
   const own = (r, rel) => named(r, rel).filter((file) => !named(shell, rel).includes(file));
+  // Every document the site serves to a person: each page and the not-found
+  // document, under each language.
+  const DOCUMENTS = LOCALES.flatMap((locale) => [...ROUTES, NOWHERE].map((route) => at(locale, route)));
 
   await test('each page names the code of its own, and that of its text in each language', async () => {
     for (const route of ROUTES) {
       const bodies = new Set();
-      for (const locale of SITE.locales) {
-        const code = own(await probe(`${route}?locale=${locale}`), 'modulepreload');
-        expect(code.length > 0, `${route} in ${locale}: no script beside those of every document`);
+      for (const locale of LOCALES) {
+        const code = own(await read(at(locale, route)), 'modulepreload');
+        expect(code.length > 0, `${at(locale, route)}: no script beside those of every document`);
         bodies.add(code.join(' '));
       }
       // A page written in MDX has a file for each language it is written in.
-      const written = SITE.locales.filter((locale) => existsSync(path.join(PAGES.get(route), locale === DEFAULT ? 'index.mdx' : `index.${locale}.mdx`)));
+      const written = LOCALES.filter((locale) => existsSync(path.join(PAGES.get(route), fileIn(SITE, 'index', locale, 'mdx'))));
+      expect(written.length === 0 || written.length === LOCALES.length, `${route}: written in ${written.join(', ')} alone`);
       expect(written.length < 2 || bodies.size === written.length, `${route}: ${bodies.size} set(s) of scripts for a text in ${written.join(', ')}`);
     }
   });
@@ -664,21 +819,21 @@ async function run() {
   const sheets = assetNames.filter((name) => name.endsWith('.css') && !named(shell, 'stylesheet').includes(`/assets/${name}`));
   await testIf(sheets.length > 0, 'one style sheet serves every page', 'the pages name the style sheets of their own', async () => {
     let count = 0;
-    for (const route of ROUTES) count += own(await probe(route), 'stylesheet').length;
+    for (const route of ROUTES) count += own(await read(at(DEFAULT, route)), 'stylesheet').length;
     expect(count > 0, `no page names one, and the build has ${sheets.length}`);
   });
 
   await testIf(FONTS.length > 0, 'the prerender names no font', 'every document names the fonts of the prerender, as its style sheet asks for them', async () => {
-    const sheet = (await probe(named(shell, 'stylesheet')[0])).body;
-    for (const page of [...ROUTES, NOWHERE]) {
-      for (const cookie of ['', `preferred_theme=${DARK}; preferred_locale=${OTHER}`]) {
-        const r = await probe(page, { cookie });
+    const sheet = (await read(named(shell, 'stylesheet')[0])).body;
+    for (const page of DOCUMENTS) {
+      for (const cookie of ['', `preferred_theme=${DARK}`]) {
+        const r = await read(page, { cookie });
         const links = [...r.body.matchAll(/<link rel="preload" as="font"[^>]*>/g)].map((link) => link[0]);
         const files = links.map((link) => attributes(link).href);
         const names = files.map((file) => file.replace(/^\/assets\//, '').replace(/-[\w-]{8}\.woff2$/, ''));
         expect(names.join(' ') === FONTS.join(' '), `${page}: ${names.join(', ') || 'none'}`);
-        for (const [at, file] of files.entries()) {
-          expect(/\scrossorigin[\s>]/.test(links[at]), `${page}: ${file} would be fetched twice: the link is not crossorigin`);
+        for (const [index, file] of files.entries()) {
+          expect(/\scrossorigin[\s>]/.test(links[index]), `${page}: ${file} would be fetched twice: the link is not crossorigin`);
           expect(sheet.includes(file), `${page}: no @font-face asks for ${file}`);
         }
       }
@@ -687,17 +842,15 @@ async function run() {
 
   await test('every script, style sheet and font a document names is served as one', async () => {
     const files = new Map();
-    for (const page of [...ROUTES, NOWHERE]) {
-      for (const locale of SITE.locales) {
-        const r = await probe(`${page}?locale=${locale}`);
-        for (const file of named(r, 'modulepreload')) files.set(file, 'javascript');
-        for (const file of named(r, 'stylesheet')) files.set(file, 'text/css');
-        // React preloads an image of the page the same way: only the fonts are asked here.
-        for (const link of tags(r, 'link')) if (link.rel === 'preload' && link.as === 'font') files.set(link.href, 'font/woff2');
-      }
+    for (const page of DOCUMENTS) {
+      const r = await read(page);
+      for (const file of named(r, 'modulepreload')) files.set(file, 'javascript');
+      for (const file of named(r, 'stylesheet')) files.set(file, 'text/css');
+      // React preloads an image of the page the same way: only the fonts are asked here.
+      for (const link of tags(r, 'link')) if (link.rel === 'preload' && link.as === 'font') files.set(link.href, 'font/woff2');
     }
     for (const [file, type] of files) {
-      const r = await probe(file);
+      const r = await read(file);
       expect(r.status === 200 && header(r, 'content-type').includes(type), `${file}: ${r.status}, ${header(r, 'content-type')}`);
     }
   });
@@ -709,9 +862,9 @@ async function run() {
   const nonceOf = (r) => header(r, 'content-security-policy').match(/'nonce-([^']+)'/)?.[1] ?? '';
 
   await test('every document is sent with the policy of the site and a nonce of its own', async () => {
-    for (const page of [...ROUTES, NOWHERE]) {
-      for (const cookie of ['', `preferred_theme=${DARK}; preferred_locale=${OTHER}`]) {
-        const r = await probe(page, { cookie });
+    for (const page of [...DOCUMENTS, NOWHERE]) {
+      for (const cookie of ['', `preferred_theme=${DARK}`]) {
+        const r = await read(page, { cookie });
         const nonce = nonceOf(r);
         expect(nonce.length >= 16 && nonce !== NONCE_PLACEHOLDER, `${page}: the policy names no nonce of its own`);
         expect(header(r, 'content-security-policy') === POLICY.replace(NONCE_SOURCE, `'nonce-${nonce}'`), `${page}: ${header(r, 'content-security-policy')}`);
@@ -721,123 +874,138 @@ async function run() {
   });
 
   await test('every script and style sheet a document names carries the nonce of its answer', async () => {
-    for (const page of [...ROUTES, NOWHERE]) {
-      for (const locale of SITE.locales) {
-        const r = await probe(`${page}?locale=${locale}`);
-        const nonce = nonceOf(r);
-        const marked = [
-          ...tags(r, 'script').filter((script) => script.src),
-          ...tags(r, 'link').filter((link) => ['modulepreload', 'stylesheet'].includes(link.rel)),
-          // Vite reads the nonce from here for a tag it adds in the browser.
-          ...tags(r, 'meta').filter((meta) => meta.property === 'csp-nonce'),
-        ];
-        expect(marked.some((tag) => tag.property === 'csp-nonce'), `${page} in ${locale}: no tag gives Vite the nonce`);
-        const unmarked = marked.filter((tag) => tag.nonce !== nonce).map((tag) => tag.src ?? tag.href ?? tag.property);
-        expect(unmarked.length === 0, `${page} in ${locale}: ${unmarked.length} without the nonce, ${unmarked[0]}`);
-        expect(!r.body.includes(NONCE_PLACEHOLDER), `${page} in ${locale}: the placeholder of the nonce is left in it`);
-      }
+    for (const page of [...DOCUMENTS, NOWHERE]) {
+      const r = await read(page);
+      const nonce = nonceOf(r);
+      const marked = [
+        ...tags(r, 'script').filter((script) => script.src),
+        ...tags(r, 'link').filter((link) => ['modulepreload', 'stylesheet'].includes(link.rel)),
+        // Vite reads the nonce from here for a tag it adds in the browser.
+        ...tags(r, 'meta').filter((meta) => meta.property === 'csp-nonce'),
+      ];
+      expect(marked.some((tag) => tag.property === 'csp-nonce'), `${page}: no tag gives Vite the nonce`);
+      const unmarked = marked.filter((tag) => tag.nonce !== nonce).map((tag) => tag.src ?? tag.href ?? tag.property);
+      expect(unmarked.length === 0, `${page}: ${unmarked.length} without the nonce, ${unmarked[0]}`);
+      expect(!r.body.includes(NONCE_PLACEHOLDER), `${page}: the placeholder of the nonce is left in it`);
     }
   });
 
   await test('the next answer of a document has another nonce', async () => {
-    const answers = await Promise.all([PAGE, PAGE, PAGE].map((page) => probe(page)));
+    const answers = await Promise.all([PAGE, PAGE, PAGE].map((page) => read(at(DEFAULT, page))));
     const nonces = new Set(answers.map(nonceOf));
     expect(nonces.size === 3, `${nonces.size} nonce(s) in three answers`);
   });
 
   section('6. Not found — a 404 for everyone, the app\'s not-found document for a person');
 
-  await test('an unknown route is a 404 with the not-found document, never stored', async () => {
-    const r = await probe(NOWHERE);
-    expect(r.status === 404, `status ${r.status}`);
-    expect(header(r, 'content-type').startsWith('text/html'), header(r, 'content-type'));
-    expect(header(r, 'cache-control') === 'no-store', `Cache-Control ${header(r, 'cache-control')}`);
-    expect(header(r, 'vary') === 'Accept, Cookie', `Vary ${header(r, 'vary')}`);
-    expect(r.body.includes('id="root"'), 'document has no root element');
-    expect(r.body.includes('error-page-section'), 'not the not-found document');
-    expect(/<meta[^>]*name="robots"[^>]*content="noindex/.test(r.body.replace(/\s+/g, ' ')), 'the document does not ask to stay out of indexes');
+  await test('an unknown route under a language is a 404 with the not-found document in that language, never stored', async () => {
+    for (const locale of LOCALES) {
+      const r = await read(at(locale, NOWHERE));
+      expect(r.status === 404, `${locale}: status ${r.status}`);
+      expect(header(r, 'content-type').startsWith('text/html'), `${locale}: ${header(r, 'content-type')}`);
+      expect(header(r, 'cache-control') === 'no-store', `${locale}: Cache-Control ${header(r, 'cache-control')}`);
+      expect(header(r, 'vary') === 'Accept, Cookie', `${locale}: Vary ${header(r, 'vary')}`);
+      expect(langOf(r) === locale, `${locale}: the document is in ${langOf(r)}`);
+      expect(themeOf(r) === LIGHT, `${locale}: the document is in the ${themeOf(r)} theme`);
+      expect(header(r, 'content-language') === locale, `${locale}: Content-Language ${header(r, 'content-language')}`);
+      expect(r.body.includes('id="root"'), `${locale}: document has no root element`);
+      expect(r.body.includes('error-page-section'), `${locale}: not the not-found document`);
+      expect(/<meta[^>]*name="robots"[^>]*content="noindex/.test(r.body.replace(/\s+/g, ' ')), `${locale}: the document does not ask to stay out of indexes`);
+    }
+  });
+
+  await test(`an unknown route without a language is a 404 at once, not sent on: the not-found document in ${DEFAULT}`, async () => {
+    for (const [asked, headers] of [
+      [NOWHERE, {}],
+      [`${NOWHERE}/`, {}],
+      [NOWHERE, { cookie: `preferred_locale=${OTHER}`, 'accept-language': OTHER }],
+      // The old parameter sends an address on. It picks no document.
+      [`${NOWHERE}?locale=${OTHER}`, {}],
+    ]) {
+      const r = await read(asked, headers);
+      expect(r.status === 404, `${asked}: status ${r.status}`);
+      expect(r.body.includes('error-page-section'), `${asked}: not the not-found document`);
+      expect(langOf(r) === DEFAULT, `${asked}: the document is in ${langOf(r)}`);
+      expect(header(r, 'content-language') === DEFAULT, `${asked}: Content-Language ${header(r, 'content-language')}`);
+    }
+  });
+
+  await test('an unknown route under a language in another letter case is a 404 in that language, not sent on', async () => {
+    const asked = `/${OTHER.toUpperCase()}${NOWHERE}`;
+    const r = await read(asked);
+    expect(r.status === 404, `${asked}: status ${r.status}`);
+    expect(langOf(r) === OTHER, `${asked}: the document is in ${langOf(r)}`);
   });
 
   await test('the not-found document is a page of the site: it stands inside the layout', async () => {
-    const r = await probe(NOWHERE);
-    expect(/<header\b/.test(r.body), 'no header');
-    expect(r.body.includes('id="main-content"'), 'no content region');
-    expect(/<footer\b/.test(r.body), 'no footer');
+    for (const locale of LOCALES) {
+      const r = await read(at(locale, NOWHERE));
+      expect(/<header\b/.test(r.body), `${locale}: no header`);
+      expect(r.body.includes('id="main-content"'), `${locale}: no content region`);
+      expect(/<footer\b/.test(r.body), `${locale}: no footer`);
+    }
   });
 
   await test('the not-found document names no address of its own', async () => {
-    const r = await probe(NOWHERE);
-    const head = r.body.replace(/\s+/g, ' ');
-    expect(!/rel="canonical"/.test(head), 'a canonical link');
-    expect(!/hreflang=/.test(head), 'an hreflang link');
-    expect(!/property="og:url"/.test(head), 'an og:url');
-  });
-
-  await test(`the not-found document is in ${DEFAULT} and ${LIGHT} by default, and says so`, async () => {
-    const r = await probe(NOWHERE);
-    expect(langOf(r) === DEFAULT, `the document is in ${langOf(r)}`);
-    expect(themeOf(r) === LIGHT, `the document is in the ${themeOf(r)} theme`);
-    expect(header(r, 'content-language') === DEFAULT, `Content-Language ${header(r, 'content-language')}`);
-  });
-
-  await test('the not-found document follows the locale cookie, header and document alike', async () => {
-    const r = await probe(NOWHERE, { cookie: `preferred_locale=${OTHER}` });
-    expect(r.status === 404, `status ${r.status}`);
-    expect(langOf(r) === OTHER, `the document is in ${langOf(r)}`);
-    expect(header(r, 'content-language') === OTHER, `Content-Language ${header(r, 'content-language')}`);
-  });
-
-  await test('?locale= reaches the not-found document', async () => {
-    const r = await probe(`${NOWHERE}?locale=${OTHER}`);
-    expect(langOf(r) === OTHER, `the document is in ${langOf(r)}`);
-    expect(header(r, 'content-language') === OTHER, `Content-Language ${header(r, 'content-language')}`);
+    for (const asked of [NOWHERE, ...LOCALES.map((locale) => at(locale, NOWHERE))]) {
+      const r = await read(asked);
+      const head = r.body.replace(/\s+/g, ' ');
+      expect(!/rel="canonical"/.test(head), `${asked}: a canonical link`);
+      expect(!/hreflang=/.test(head), `${asked}: an hreflang link`);
+      expect(!/property="og:url"/.test(head), `${asked}: an og:url`);
+    }
   });
 
   await test('the not-found document follows the theme cookie', async () => {
-    const r = await probe(NOWHERE, { cookie: `preferred_theme=${DARK}; preferred_locale=${OTHER}` });
+    const r = await read(at(OTHER, NOWHERE), { cookie: `preferred_theme=${DARK}; preferred_locale=${DEFAULT}` });
     expect(themeOf(r) === DARK, `the theme is lost: the document is in the ${themeOf(r)} theme`);
-    expect(langOf(r) === OTHER, `the locale is lost: the document is in ${langOf(r)}`);
+    expect(langOf(r) === OTHER, `the language is lost: the document is in ${langOf(r)}`);
   });
 
   await test('a miss beneath a page, a nested path and a trailing slash are 404s as well', async () => {
-    for (const asked of [...SUBPAGES.map((page) => `${page}${NOWHERE}`), '/a/b/c', `${NOWHERE}/`]) {
-      const r = await probe(asked);
+    const misses = [...SUBPAGES.map((page) => `${page}${NOWHERE}`), '/a/b/c', `${NOWHERE}/`];
+    for (const asked of [...misses, ...misses.map((miss) => `/${OTHER}${miss}`)]) {
+      const r = await read(asked);
       expect(r.status === 404, `${asked}: status ${r.status}`);
       expect(r.body.includes('error-page-section'), `${asked}: not the not-found document`);
     }
   });
 
   await test('a client that asks for markdown gets the plain 404', async () => {
-    const r = await probe(NOWHERE, { accept: 'text/markdown' });
-    expect(r.status === 404, `status ${r.status}`);
-    expect(header(r, 'content-type').startsWith('text/plain'), header(r, 'content-type'));
+    for (const asked of [NOWHERE, at(OTHER, NOWHERE)]) {
+      const r = await read(asked, { accept: 'text/markdown' });
+      expect(r.status === 404, `${asked}: status ${r.status}`);
+      expect(header(r, 'content-type').startsWith('text/plain'), `${asked}: ${header(r, 'content-type')}`);
+    }
   });
 
   await test('the address the not-found document was rendered from is a 404 itself', async () => {
-    const r = await probe(NOT_FOUND_ROUTE);
-    expect(r.status === 404, `status ${r.status}`);
-    expect(r.body.includes('error-page-section'), 'not the not-found document');
+    for (const asked of [NOT_FOUND_ROUTE, ...LOCALES.map((locale) => at(locale, NOT_FOUND_ROUTE))]) {
+      const r = await read(asked);
+      expect(r.status === 404, `${asked}: status ${r.status}`);
+      expect(r.body.includes('error-page-section'), `${asked}: not the not-found document`);
+    }
   });
 
   await test('no miss carries the home document', async () => {
-    const home = await probe('/');
-    for (const asked of [NOWHERE, `${UNDER}${NOWHERE}`, '/no-such.html', '/no-such-image.png', '/.env']) {
-      const r = await probe(asked);
-      expect(documentSha(r) !== documentSha(home), `${asked}: the home document`);
+    const homes = [];
+    for (const locale of LOCALES) homes.push(documentSha(await read(at(locale, '/'))));
+    for (const asked of [NOWHERE, at(OTHER, NOWHERE), `${at(OTHER, UNDER)}${NOWHERE}`, '/no-such.html', '/no-such-image.png', '/.env', `/${OTHER}/no-such-image.png`]) {
+      const r = await read(asked);
+      expect(!homes.includes(documentSha(r)), `${asked}: the home document`);
     }
   });
 
   section('7. What a search engine is told — the document, the site map and the worker agree');
 
   // The address of a page in a language, as the site writes it everywhere:
-  // the bare address is the default language's, and another language stands
-  // behind ?locale=, the lever the worker reads.
-  const addressOf = (route, locale) => `${ORIGIN}${route}${locale === SITE.defaultLocale ? '' : `?locale=${locale}`}`;
-  // The order the languages are listed in, wherever the site lists them: the
-  // default one first, then the others, and x-default after them. The
+  // its route under the language's name.
+  const addressOf = (route, locale) => `${ORIGIN}${at(locale, route)}`;
+  // The order the languages are listed in, wherever the site lists them: as
+  // the language module's file names them, and x-default after them. The
   // application writes the list into a document and the build tools write it
   // into the site map, each from its own reading of the site.
-  const LISTED = [SITE.defaultLocale, ...SITE.locales.filter((locale) => locale !== SITE.defaultLocale), 'x-default'].join(', ');
+  const LISTED = [...LOCALES, 'x-default'].join(', ');
   // The blocks of structured data in a document, null for one that does not read.
   const structuredData = (r) =>
     [...r.body.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)].map((block) => {
@@ -850,95 +1018,116 @@ async function run() {
 
   // Whether a document asks to stay out of indexes. A page that asks it names
   // no address of its own (src/shared/seo/SEO.tsx), as the not-found document
-  // does, and the site map leaves it out. Read from the document the bare
-  // address serves.
+  // does, and the site map leaves it out.
   const staysOut = (r) => tags(r, 'meta').some((meta) => meta.name === 'robots' && /\bnoindex\b/.test(meta.content ?? ''));
   const UNINDEXED = [];
-  for (const route of ROUTES) if (staysOut(await probe(route))) UNINDEXED.push(route);
+  for (const route of ROUTES) if (staysOut(await read(at(DEFAULT, route)))) UNINDEXED.push(route);
+  const INDEXED = ROUTES.filter((route) => !UNINDEXED.includes(route));
 
   await test('each page names its own address in each language, and the worker serves that language there', async () => {
-    for (const route of ROUTES.filter((route) => !UNINDEXED.includes(route))) {
-      for (const locale of SITE.locales) {
+    for (const route of INDEXED) {
+      const lists = new Set();
+      for (const locale of LOCALES) {
         const own = addressOf(route, locale);
-        const at = `${route} in ${locale}`;
-        const r = await probe(own.slice(ORIGIN.length));
-        expect(r.status === 200 && langOf(r) === locale, `${at}: ${own} answers ${r.status}, a document in ${langOf(r)}`);
+        const where = `${route} in ${locale}`;
+        const r = await read(own.slice(ORIGIN.length));
+        expect(r.status === 200 && langOf(r) === locale, `${where}: ${own} answers ${r.status}, a document in ${langOf(r)}`);
         const links = tags(r, 'link');
         const canonical = links.filter((link) => link.rel === 'canonical').map((link) => link.href);
-        expect(canonical.length === 1 && canonical[0] === own, `${at}: canonical ${canonical.join(', ') || 'none'}, not ${own}`);
+        expect(canonical.length === 1 && canonical[0] === own, `${where}: canonical ${canonical.join(', ') || 'none'}, not ${own}`);
         const alternates = links.filter((link) => link.rel === 'alternate' && link.hreflang);
-        expect(alternates.length === SITE.locales.length + 1, `${at}: ${alternates.length} alternates for ${SITE.locales.length} languages and x-default`);
+        expect(alternates.length === LOCALES.length + 1, `${where}: ${alternates.length} alternates for ${LOCALES.length} languages and x-default`);
         const order = alternates.map((link) => link.hreflang).join(', ');
-        expect(order === LISTED, `${at}: the alternates stand as ${order}, not as ${LISTED}`);
-        for (const other of SITE.locales) {
+        expect(order === LISTED, `${where}: the alternates stand as ${order}, not as ${LISTED}`);
+        for (const other of LOCALES) {
           const named = alternates.find((link) => link.hreflang === other)?.href;
-          expect(named === addressOf(route, other), `${at}: the alternate of ${other} is ${named}`);
+          expect(named === addressOf(route, other), `${where}: the alternate of ${other} is ${named}`);
         }
         const fallback = alternates.find((link) => link.hreflang === 'x-default')?.href;
-        expect(fallback === addressOf(route, SITE.defaultLocale), `${at}: x-default is ${fallback}`);
+        expect(fallback === addressOf(route, DEFAULT), `${where}: x-default is ${fallback}, not ${addressOf(route, DEFAULT)}`);
         const shared = tags(r, 'meta').find((meta) => meta.property === 'og:url')?.content;
-        expect(shared === own, `${at}: og:url is ${shared}`);
+        expect(shared === own, `${where}: og:url is ${shared}`);
+        lists.add(alternates.map((link) => `${link.hreflang} ${link.href}`).join(', '));
       }
+      // Each language names the others, and is named by them: one list, in every document of the page.
+      expect(lists.size === 1, `${route}: its documents carry ${lists.size} different lists of alternates`);
     }
   });
 
   await testIf(UNINDEXED.length > 0, 'no page asks to stay out of indexes', 'a page that asks to stay out of indexes does so in each language, names no address of its own, and the site map leaves it out', async () => {
     for (const route of UNINDEXED) {
       expect(SITE.unlistedRoutes.includes(route), `${route}: asks to stay out of indexes, and site.json does not leave it out of the site map`);
-      for (const locale of SITE.locales) {
+      for (const locale of LOCALES) {
         const own = addressOf(route, locale);
-        const at = `${route} in ${locale}`;
-        const r = await probe(own.slice(ORIGIN.length));
-        expect(r.status === 200 && langOf(r) === locale, `${at}: ${own} answers ${r.status}, a document in ${langOf(r)}`);
-        expect(staysOut(r), `${at}: the document does not ask to stay out of indexes`);
+        const where = `${route} in ${locale}`;
+        const r = await read(own.slice(ORIGIN.length));
+        expect(r.status === 200 && langOf(r) === locale, `${where}: ${own} answers ${r.status}, a document in ${langOf(r)}`);
+        expect(staysOut(r), `${where}: the document does not ask to stay out of indexes`);
         const head = r.body.replace(/\s+/g, ' ');
-        expect(!/rel="canonical"/.test(head), `${at}: a canonical link`);
-        expect(!/hreflang=/.test(head), `${at}: an hreflang link`);
-        expect(!/property="og:url"/.test(head), `${at}: an og:url`);
+        expect(!/rel="canonical"/.test(head), `${where}: a canonical link`);
+        expect(!/hreflang=/.test(head), `${where}: an hreflang link`);
+        expect(!/property="og:url"/.test(head), `${where}: an og:url`);
       }
     }
   });
 
-  await test('the site map lists every page once, with the alternates the page names', async () => {
-    const r = await probe('/sitemap.xml');
-    const entries = [...r.body.matchAll(/<url>([\s\S]*?)<\/url>/g)].map((entry) => ({
+  // The site map as its entries: the address of each, and the alternates it names.
+  const siteMap = async () =>
+    [...(await read('/sitemap.xml')).body.matchAll(/<url>([\s\S]*?)<\/url>/g)].map((entry) => ({
+      text: entry[1],
       address: entry[1].match(/<loc>([^<]*)<\/loc>/)?.[1],
-      alternates: Object.fromEntries(
-        [...entry[1].matchAll(/<xhtml:link\b([^>]*)>/g)].map((link) => [attributes(link[1]).hreflang, attributes(link[1]).href])
-      ),
+      alternates: [...entry[1].matchAll(/<xhtml:link\b([^>]*)>/g)].map((link) => attributes(link[1])),
     }));
-    const listed = ROUTES.filter((route) => !SITE.unlistedRoutes.includes(route));
-    expect(entries.length === listed.length, `${entries.length} entries for ${listed.length} pages`);
-    for (const route of listed) {
-      const own = entries.filter((entry) => entry.address === addressOf(route, SITE.defaultLocale));
-      expect(own.length === 1, `${route}: ${own.length} entries`);
-      const { alternates } = own[0];
-      expect(Object.keys(alternates).length === SITE.locales.length + 1, `${route}: ${Object.keys(alternates).length} alternates`);
-      const order = Object.keys(alternates).join(', ');
-      expect(order === LISTED, `${route}: the alternates stand as ${order}, not as ${LISTED}`);
-      for (const locale of SITE.locales) {
-        expect(alternates[locale] === addressOf(route, locale), `${route}: the alternate of ${locale} is ${alternates[locale]}`);
+  const LISTED_ROUTES = ROUTES.filter((route) => !SITE.unlistedRoutes.includes(route));
+
+  await test('the site map lists every page once in each language, with the alternates the page names, itself among them', async () => {
+    const entries = await siteMap();
+    expect(entries.length === LISTED_ROUTES.length * LOCALES.length, `${entries.length} entries for ${LISTED_ROUTES.length} pages in ${LOCALES.length} languages`);
+    for (const route of LISTED_ROUTES) {
+      for (const locale of LOCALES) {
+        const own = entries.filter((entry) => entry.address === addressOf(route, locale));
+        const where = `${route} in ${locale}`;
+        expect(own.length === 1, `${where}: ${own.length} entries`);
+        const { alternates } = own[0];
+        expect(alternates.length === LOCALES.length + 1, `${where}: ${alternates.length} alternates`);
+        const order = alternates.map((link) => link.hreflang).join(', ');
+        expect(order === LISTED, `${where}: the alternates stand as ${order}, not as ${LISTED}`);
+        for (const other of LOCALES) {
+          const named = alternates.find((link) => link.hreflang === other)?.href;
+          expect(named === addressOf(route, other), `${where}: the alternate of ${other} is ${named}`);
+        }
+        const fallback = alternates.find((link) => link.hreflang === 'x-default')?.href;
+        expect(fallback === addressOf(route, DEFAULT), `${where}: x-default is ${fallback}`);
       }
-      expect(alternates['x-default'] === addressOf(route, SITE.defaultLocale), `${route}: x-default is ${alternates['x-default']}`);
+    }
+  });
+
+  await test('the site map names no address without a language: such an address is no page', async () => {
+    const entries = await siteMap();
+    const under = (address) => LOCALES.some((locale) => address === `${ORIGIN}/${locale}` || address?.startsWith(`${ORIGIN}/${locale}/`));
+    for (const entry of entries) {
+      expect(under(entry.address), `an entry at ${entry.address}`);
+      for (const link of entry.alternates) expect(under(link.href), `${entry.address}: names ${link.href} under ${link.hreflang}`);
     }
   });
 
   await test('the site map dates a page as the page dates itself, and no other page', async () => {
-    const map = await probe('/sitemap.xml');
-    const entries = [...map.body.matchAll(/<url>([\s\S]*?)<\/url>/g)].map((entry) => entry[1]);
-    for (const route of ROUTES.filter((listed) => !SITE.unlistedRoutes.includes(listed))) {
-      const page = await probe(route);
-      const said = structuredData(page).map((data) => data?.dateModified).find(Boolean) ?? 'no date';
-      const entry = entries.find((text) => text.includes(`<loc>${addressOf(route, SITE.defaultLocale)}</loc>`));
-      const listed = entry?.match(/<lastmod>([^<]*)<\/lastmod>/)?.[1] ?? 'no date';
-      expect(listed === said, `${route}: the site map says ${listed}, the page ${said}`);
+    const entries = await siteMap();
+    for (const route of LISTED_ROUTES) {
+      for (const locale of LOCALES) {
+        const page = await read(at(locale, route));
+        const said = structuredData(page).map((data) => data?.dateModified).find(Boolean) ?? 'no date';
+        const entry = entries.find((held) => held.address === addressOf(route, locale));
+        const listed = entry?.text.match(/<lastmod>([^<]*)<\/lastmod>/)?.[1] ?? 'no date';
+        expect(listed === said, `${route} in ${locale}: the site map says ${listed}, the page ${said}`);
+      }
     }
   });
 
   // A page that others say they are part of (isPartOf) is a list of them, as
   // the blog is of its posts: it changes when one of them does.
   const nodes = [];
-  for (const route of ROUTES) nodes.push(...structuredData(await probe(route)).filter((node) => node !== null));
+  for (const route of ROUTES) nodes.push(...structuredData(await read(at(DEFAULT, route))).filter((node) => node !== null));
   const partsOf = (list) => nodes.filter((node) => node.isPartOf?.['@id'] === list['@id'] && node.dateModified);
   const lists = nodes.filter((node) => partsOf(node).length > 0);
 
@@ -950,22 +1139,209 @@ async function run() {
   });
 
   await test('robots.txt names the site map at the address of the site', async () => {
-    const r = await probe('/robots.txt');
+    const r = await read('/robots.txt');
     expect(r.body.split('\n').includes(`Sitemap: ${ORIGIN}/sitemap.xml`), `no line says Sitemap: ${ORIGIN}/sitemap.xml`);
   });
 
   await test('the structured data a page carries reads as JSON, and the site carries some', async () => {
     let blocks = 0;
-    for (const route of ROUTES) {
-      for (const data of structuredData(await probe(route))) {
-        expect(data !== null && typeof data === 'object' && '@context' in data && '@type' in data, `${route}: a block that is not structured data`);
+    for (const page of LOCALES.flatMap((locale) => ROUTES.map((route) => at(locale, route)))) {
+      for (const data of structuredData(await read(page))) {
+        expect(data !== null && typeof data === 'object' && '@context' in data && '@type' in data, `${page}: a block that is not structured data`);
         blocks += 1;
       }
     }
     expect(blocks > 0, 'no page carries structured data');
   });
 
-  section('8. A build that is not whole — what the worker answers where a file is missing');
+  // Every address of the site in a block of structured data, with the name it
+  // stands under (@id, url, item, image …) and the type of the node that
+  // holds it.
+  const addressesIn = (value, key = '', type = '') => {
+    if (typeof value === 'string') return value === ORIGIN || value.startsWith(`${ORIGIN}/`) || value.startsWith(`${ORIGIN}#`) ? [{ key, type, address: value }] : [];
+    if (Array.isArray(value)) return value.flatMap((held) => addressesIn(held, key, type));
+    if (value === null || typeof value !== 'object') return [];
+    return Object.entries(value).flatMap(([name, held]) => addressesIn(held, name, String(value['@type'] ?? type)));
+  };
+  // The first part of a path of the site, where a language would stand.
+  const languageOf = (pathname) => LOCALES.find((locale) => pathname === `/${locale}` || pathname.startsWith(`/${locale}/`)) ?? null;
+  // The nodes that describe a page a reader opens, by their type as schema.org
+  // names it, and the names such a node gives the page's address under. The
+  // address of the site alone is no page: it serves none.
+  const isPageNode = (type) => /(?:^|,)(?:[A-Za-z]*Page|Blog|BlogPosting|Article|NewsArticle|ListItem)(?:,|$)/.test(type);
+  const PAGE_KEYS = ['url', 'item', 'mainEntityOfPage'];
+
+  await test('structured data names the site at its root, a page under the language of the document, and a file where it lies', async () => {
+    const pages = new Map();
+    for (const locale of LOCALES) {
+      for (const route of ROUTES) {
+        const where = at(locale, route);
+        for (const { key, type, address } of structuredData(await read(where)).flatMap((data) => addressesIn(data))) {
+          const { pathname } = new URL(address);
+          const what = `${where}: ${type || 'a node'} names ${address} as its ${key}`;
+          if (key === '@id') {
+            // A node is one thing in every language: its name does not change with the document.
+            expect(languageOf(pathname) === null, `${what}: a name that changes with the language`);
+          } else if (type === 'WebSite' && key === 'url') {
+            expect(pathname === '/', `${what}: the site is named at its root`);
+          } else if (pathname === '/') {
+            // The site itself: its name, for a node that is no page.
+            expect(!(isPageNode(type) && PAGE_KEYS.includes(key)), `${what}: a page named by the address of the site, which serves no page`);
+          } else if (isFilePath(pathname)) {
+            expect(languageOf(pathname) === null, `${what}: a file under a language`);
+          } else {
+            expect(languageOf(pathname) === locale, `${what}: a page that is not under ${locale}`);
+            pages.set(pathname, where);
+          }
+        }
+      }
+    }
+    for (const [pathname, where] of pages) {
+      const r = await read(pathname);
+      expect(r.status === 200, `${where}: names ${pathname}, which answers ${r.status}`);
+    }
+  });
+
+  section('8. Links — what a document or a text names of the site is under its language, and there');
+
+  // The addresses of the site a document links to: every href of an <a> that
+  // begins with one slash, and one that names the site by its whole address,
+  // read as the path it holds. The site's address alone is its name, not a
+  // page, and is no link to one.
+  const linksOf = (r) =>
+    [...r.body.matchAll(/<a\b[^>]*?\shref=(?:"([^"]*)"|'([^']*)')/g)]
+      .map((link) => plain(link[1] ?? link[2]))
+      .map((href) => (href === ORIGIN || href.startsWith(`${ORIGIN}/`) ? href.slice(ORIGIN.length) : href))
+      .filter((href) => href.startsWith('/') && !href.startsWith('//') && href !== '/');
+  // A link as the worker is asked for it: without the part the browser keeps.
+  const asked = (href) => href.split('#')[0];
+
+  await test('every link of a document to a page of the site carries the language of the document', async () => {
+    let count = 0;
+    for (const locale of LOCALES) {
+      for (const route of [...ROUTES, NOWHERE]) {
+        const where = at(locale, route);
+        const links = linksOf(await read(where));
+        // The not-found document is written once, from an address of its own,
+        // and is served as it was written.
+        const drawn = ROUTES.includes(route) ? route : NOT_FOUND_ROUTE;
+        for (const href of links) {
+          const pathname = asked(href).split('?')[0];
+          // A link to the same page in another language names that language: it is the one link that leaves.
+          if (LOCALES.some((other) => other !== locale && pathname === at(other, drawn))) continue;
+          expect(isFilePath(pathname) ? languageOf(pathname) === null : languageOf(pathname) === locale, `${where}: links to ${href}`);
+          count += 1;
+        }
+      }
+    }
+    expect(count > 0, 'no document links to the site');
+  });
+
+  await test('every address of the site a document links to is there', async () => {
+    const targets = new Map();
+    for (const locale of LOCALES) {
+      for (const route of ROUTES) {
+        const where = at(locale, route);
+        for (const href of linksOf(await read(where))) if (!targets.has(asked(href))) targets.set(asked(href), where);
+      }
+    }
+    for (const [target, where] of targets) {
+      const r = await read(target);
+      expect(r.status === 200, `${where}: links to ${target}, which answers ${r.status}`);
+    }
+  });
+
+  // A page that asks to stay out of indexes offers no address of its own, and
+  // may stand outside the layout the link is drawn in.
+  await test('each page offers itself in the other languages, as a link a reader and a crawler can follow', async () => {
+    for (const route of INDEXED) {
+      for (const locale of LOCALES) {
+        const links = linksOf(await read(at(locale, route))).map(asked);
+        for (const other of LOCALES.filter((name) => name !== locale)) {
+          expect(links.includes(at(other, route)), `${at(locale, route)}: no link to ${at(other, route)}`);
+        }
+      }
+    }
+  });
+
+  // The addresses of the site a text names: the target of a markdown link
+  // that begins with one slash, and the site's own address wherever it
+  // stands. What stands in code (a fenced block, a span) is quoted text, and
+  // names nothing.
+  const prose = (text) => text.replace(/^(?:```|~~~)[\s\S]*?^(?:```|~~~)[^\n]*$|`[^`\n]*`/gm, '');
+  const namedIn = (text) => [
+    ...[...prose(text).matchAll(/\]\((\/[^\s)>]*)/g)].map((link) => link[1]).filter((target) => !target.startsWith('//')),
+    ...[...prose(text).matchAll(new RegExp(`${ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(/[^\\s)>\\]|]*)?`, 'g'))].map((link) => link[1] ?? '/'),
+  ];
+  // Every llms text of the build: the address it is served at, its language, and the route of its page.
+  const TEXTS = LOCALES.flatMap((locale) => [
+    ...WHOLE.map((name) => ({ address: `/${locale}${name}`, locale, route: name === '/llms.txt' ? '/' : null })),
+    ...WITH_TEXT.map((route) => ({ address: `${at(locale, route)}/llms.txt`, locale, route })),
+  ]);
+
+  await test('every address of the site an llms text names carries the language of the text, or is a file, and is there', async () => {
+    const targets = new Map();
+    for (const { address, locale, route } of TEXTS) {
+      // The addresses of another language a text holds: its own twin, and the
+      // twin of each page that says where it stands in the text (one page in
+      // its own text, every page in the text of the whole site). The twin of
+      // a page is the text of the same route under the other language.
+      const body = (await read(address)).body;
+      const whole = address.match(/\/llms(-full)?\.txt$/)[0];
+      const others = LOCALES.filter((other) => other !== locale);
+      const stands = [...body.matchAll(/^\*\*path:\*\* (\S+)/gm)].map((line) => line[1]).filter((stood) => languageOf(stood) === locale);
+      const twins = others.flatMap((other) => [
+        route === null || route === '/' ? `/${other}${whole}` : `${at(other, route)}/llms.txt`,
+        ...stands.map((stood) => `/${other}${stood.slice(locale.length + 1)}/llms.txt`),
+      ]);
+      const names = namedIn(body);
+      expect(names.length > 0, `${address}: names no address of the site`);
+      for (const target of names) {
+        const pathname = asked(target).split('?')[0];
+        // The site's address alone is its name.
+        if (pathname === '/') continue;
+        if (!twins.includes(pathname)) expect(isFilePath(pathname) ? languageOf(pathname) === null : languageOf(pathname) === locale, `${address}: names ${target}`);
+        expect(!/[?&]locale=/.test(target), `${address}: names ${target}, with the parameter the language once stood in`);
+        if (!targets.has(asked(target))) targets.set(asked(target), address);
+      }
+    }
+    for (const [target, where] of targets) {
+      const r = await read(target);
+      expect(r.status === 200, `${where}: names ${target}, which answers ${r.status}`);
+    }
+  });
+
+  await testIf(WITH_TEXT.length > 0, 'no page beside the home page ships an llms text', 'the text of a page does not name the page by its route without the language, in its sentences either', async () => {
+    // A sentence is no link, and the test above does not read it: what a
+    // sentence can be held to is the address of the page it stands on.
+    for (const { address, route } of TEXTS.filter((text) => text.route !== null && text.route !== '/')) {
+      const held = prose((await read(address)).body);
+      const bare = new RegExp(`(?:^|[\\s(\`'"])${route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[\\s.,;:)'"\`]|$)`, 'm');
+      expect(!bare.test(held), `${address}: names its page as ${route}`);
+    }
+  });
+
+  await test('an llms text says where its page stands, under its language, and where its twin does', async () => {
+    for (const { address, locale, route } of TEXTS) {
+      const text = (await read(address)).body;
+      const lines = [...text.matchAll(/^\*\*path:\*\* (\S+)(.*)$/gm)];
+      if (route === null) {
+        // Every page in one file: each opens with the line of its own.
+        expect(lines.length > 0, `${address}: no page says where it stands`);
+        for (const line of lines) expect(languageOf(line[1]) === locale, `${address}: a page stands at ${line[1]}`);
+        continue;
+      }
+      expect(lines.length === 1 && lines[0][1] === at(locale, route), `${address}: stands at ${lines.map((line) => line[1]).join(', ') || 'no address'}, not at ${at(locale, route)}`);
+      for (const other of LOCALES.filter((name) => name !== locale)) {
+        const twin = `${ORIGIN}${route === '/' ? `/${other}/llms.txt` : `${at(other, route)}/llms.txt`}`;
+        expect(lines[0][2].includes(`**${other}:** ${twin}`), `${address}: its twin in ${other} is not ${twin}`);
+        const there = await read(twin.slice(ORIGIN.length));
+        expect(there.status === 200 && header(there, 'content-language') === other, `${address}: its twin ${twin} answers ${there.status} in ${header(there, 'content-language')}`);
+      }
+    }
+  });
+
+  section('9. A build that is not whole — what the worker answers where a file is missing');
 
   const { default: worker } = await import(pathToFileURL(path.join(DIST, '_worker.js')).href);
   const TYPES = { '.html': 'text/html', '.txt': 'text/plain', '.js': 'text/javascript' };
@@ -980,13 +1356,21 @@ async function run() {
     const res = await worker.fetch(new Request(ORIGIN + pathname, { headers }), { ASSETS: { fetch } });
     return { status: res.status, headers: res.headers, body: await res.text() };
   };
-  const BOTH = { cookie: `preferred_theme=${DARK}; preferred_locale=${OTHER}` };
+  // The file a page's document is written to, in a language and a theme.
+  const documentOf = (route, locale, theme) => `${route === '/' ? '' : route}/${fileIn(SITE, `index${theme === LIGHT ? '' : `.${theme}`}`, locale, 'html')}`;
+  const IN_DARK = { cookie: `preferred_theme=${DARK}` };
 
-  await test('a page without its llms text in a language gives the default one, and says which it is', async () => {
-    const text = `${UNDER}/llms/${DEFAULT}.txt`;
-    const r = await askOver([text], `${UNDER}/llms.txt?locale=${OTHER}`);
-    expect(r.status === 200 && r.body === text, `${r.status}, ${r.body}`);
-    expect(header(r, 'content-language') === DEFAULT, `Content-Language ${header(r, 'content-language')}`);
+  await test('a page without its llms text in a language is a plain 404 there: no text of another language is served', async () => {
+    for (const locale of LOCALES) {
+      const other = LOCALES.find((name) => name !== locale);
+      const held = `${UNDER}/llms/${other}.txt`;
+      for (const [asked, headers] of [[`${at(locale, PAGE)}/llms.txt`, {}], [`${PAGE}/llms.txt?locale=${locale}`, {}]]) {
+        const r = await askOver([held], asked, headers);
+        expect(r.status === 404 && r.body === 'Not Found\n', `${asked}: ${r.status}, ${JSON.stringify(r.body)}`);
+      }
+      const there = await askOver([held], `${at(other, PAGE)}/llms.txt`);
+      expect(there.status === 200 && there.body === held, `${at(other, PAGE)}/llms.txt: ${there.status}, ${there.body}`);
+    }
   });
 
   await test('a file the store does not hold is a plain 404, never stored', async () => {
@@ -1002,28 +1386,31 @@ async function run() {
   });
 
   await test('a page without its document in a theme keeps the language, not the theme', async () => {
-    const inLanguage = `${UNDER}/index.${OTHER}.html`;
-    const r = await askOver([inLanguage, `${UNDER}/index.${DARK}.html`, `${UNDER}/index.html`], PAGE, BOTH);
-    expect(r.status === 200 && r.body === inLanguage, `${r.status}, ${r.body}`);
-    expect(header(r, 'content-language') === OTHER, `Content-Language ${header(r, 'content-language')}`);
-  });
-
-  await test('a page without a document in a language gives the default one, and says which it is', async () => {
-    const inTheme = `${UNDER}/index.${DARK}.html`;
-    const bare = `${UNDER}/index.html`;
-    for (const [held, served] of [[[inTheme, bare], inTheme], [[bare], bare]]) {
-      const r = await askOver(held, PAGE, BOTH);
-      expect(r.status === 200 && r.body === served, `${r.status}, ${r.body}, not ${served}`);
-      expect(header(r, 'content-language') === DEFAULT, `${served}: Content-Language ${header(r, 'content-language')}`);
+    for (const locale of LOCALES) {
+      const other = LOCALES.find((name) => name !== locale);
+      const inLanguage = documentOf(PAGE, locale, LIGHT);
+      const r = await askOver([inLanguage, documentOf(PAGE, other, DARK), documentOf(PAGE, other, LIGHT)], at(locale, PAGE), IN_DARK);
+      expect(r.status === 200 && r.body === inLanguage, `${at(locale, PAGE)}: ${r.status}, ${r.body}`);
+      expect(header(r, 'content-language') === locale, `${at(locale, PAGE)}: Content-Language ${header(r, 'content-language')}`);
     }
   });
 
-  await test('a page without any document is a 404: the not-found document, or the plain answer without one', async () => {
-    const document = `${NOT_FOUND_ROUTE}/index.html`;
-    const r = await askOver([document], PAGE);
-    expect(r.status === 404 && r.body === document, `${r.status}, ${r.body}`);
-    const plain = await askOver([], PAGE);
-    expect(plain.status === 404 && plain.body === 'Not Found\n', `${plain.status}, ${JSON.stringify(plain.body)}`);
+  await test('a page without a document in a language is a 404 there: no document of another language is served', async () => {
+    for (const locale of LOCALES) {
+      const other = LOCALES.find((name) => name !== locale);
+      const others = [documentOf(PAGE, other, DARK), documentOf(PAGE, other, LIGHT)];
+      const missing = documentOf(NOT_FOUND_ROUTE, locale, LIGHT);
+      const r = await askOver([...others, missing, documentOf(NOT_FOUND_ROUTE, other, LIGHT)], at(locale, PAGE), IN_DARK);
+      expect(r.status === 404 && r.body === missing, `${at(locale, PAGE)}: ${r.status}, ${r.body}, not the not-found document of ${locale}`);
+      expect(header(r, 'content-language') === locale, `${at(locale, PAGE)}: Content-Language ${header(r, 'content-language')}`);
+      const bare = await askOver([...others, documentOf(NOT_FOUND_ROUTE, other, LIGHT)], at(locale, PAGE), IN_DARK);
+      expect(bare.status === 404 && bare.body === 'Not Found\n', `${at(locale, PAGE)}: ${bare.status}, ${JSON.stringify(bare.body)}`);
+    }
+  });
+
+  await test('an address is sent on whatever the store holds: the worker does not ask it first', async () => {
+    const r = await askOver([], PAGE);
+    expect(r.status === 308 && header(r, 'location') === at(DEFAULT, PAGE), `${PAGE}: ${r.status}, ${header(r, 'location')}`);
   });
 }
 
@@ -1036,7 +1423,7 @@ if (EXTERNAL) {
   await startServer();
 }
 
-log(`languages ${SITE.locales.join(', ')}, themes ${LIGHT} and ${DARK}, ${ROUTES.length} pages, ${WITH_TEXT.length} of them beside the home page with an llms text. The page of the single examples: ${PAGE}`);
+log(`languages ${LOCALES.join(', ')} (an address without one is sent to ${DEFAULT}), themes ${LIGHT} and ${DARK}, ${ROUTES.length} pages, ${WITH_TEXT.length} of them beside the home page with an llms text. The page of the single examples: ${PAGE}`);
 try {
   await run();
 } finally {

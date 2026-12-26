@@ -41,21 +41,24 @@
 
 /** @typedef {import('../types.js').MdxProps} MdxProps */
 
-/** @type {Record<string, (route: string | null) => string>} */
+/** @type {Record<string, (address: string | null) => string>} */
 const TEXT = {
-  en: (route) =>
-    `> [AIChatAssistant] Interactive chat with the site agent — a Claude-backed assistant grounded in this site's content. Available on the live page${route ? ` at ${route}` : ''}.`,
-  tr: (route) =>
-    `> [AIChatAssistant] Site ajanıyla etkileşimli sohbet — sitenin içeriğiyle beslenen Claude tabanlı bir asistan. Canlı sayfada${route ? ` ${route} adresinde` : ''} kullanılabilir.`,
+  en: (address) =>
+    `> [AIChatAssistant] Interactive chat with the site agent — a Claude-backed assistant grounded in this site's content. Available on the live page${address ? ` at ${address}` : ''}.`,
+  tr: (address) =>
+    `> [AIChatAssistant] Site ajanıyla etkileşimli sohbet — sitenin içeriğiyle beslenen Claude tabanlı bir asistan. Canlı sayfada${address ? ` ${address} adresinde` : ''} kullanılabilir.`,
 };
 
 /**
+ * The page is named by the address it is served at in the language of the
+ * text, not by its route: the sentence is prose, so the links of the text
+ * are not where it would be found.
  * @param {MdxProps} _props
  * @param {unknown} _node
- * @param {{ locale: string|null, route: string|null }} [context]
+ * @param {{ locale: string|null, address: string|null }} [context]
  * @returns {string}
  */
 export function rule(_props, _node, context) {
   const sentence = TEXT[context?.locale ?? 'en'] ?? TEXT.en;
-  return sentence(context?.route ?? null);
+  return sentence(context?.address ?? null);
 }

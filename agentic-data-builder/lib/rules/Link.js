@@ -27,6 +27,8 @@
 // a plain markdown link `[text](target)`. The link text is the recursive
 // plain-text content of the node (buttons and other JSX wrappers included).
 // When the target is an expression (not a string), the text alone is emitted.
+// A link without a text is named by its target: a path of the site as a
+// markdown link, since a path between angle brackets is no link in markdown.
 
 import { textContent } from '../mdast-text.js';
 
@@ -42,6 +44,6 @@ export function rule(props, node) {
   const target =
     typeof props.to === 'string' ? props.to : typeof props.href === 'string' ? props.href : '';
   if (!target) return text;
-  if (!text) return `<${target}>`;
+  if (!text) return target.startsWith('/') ? `[${target}](${target})` : `<${target}>`;
   return `[${text}](${target})`;
 }

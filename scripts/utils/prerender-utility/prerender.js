@@ -3,7 +3,9 @@
 /**
  * SSG Pre-Rendering Pipeline
  *
- * Cookie-based locale: output as index[.theme][.locale].html
+ * One document for each page, locale and theme: index[.theme][.locale].html,
+ * the source locale's named without it. Each is rendered from the address it
+ * is served at, the page's route under the locale's name.
  *
  * The documents are React's own server render of the application
  * (base/entry/entry-server.tsx, built by `npm run build:server`), set into the shell
@@ -20,7 +22,7 @@ import yaml from 'js-yaml';
 import { loadEnv } from 'vite';
 import { contentSecurityPolicy, NONCE_PLACEHOLDER, PERMISSIONS_POLICY } from '../../lib/csp.js';
 import { buildRouteList, buildRoutePages } from '../../lib/route-sources.js';
-import { readSite, SITE_FILE } from '../../lib/site.js';
+import { addressIn, fileIn, isFilePath, readSite, SITE_FILE } from '../../lib/site.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -37,7 +39,8 @@ const MANIFEST_DIR = join(DIST_DIR, '.vite');
 /**
  * @typedef {Object} Config
  * @property {string} production_url
- * @property {string} default_locale
+ * @property {string} default_locale  Where an address that names no locale is sent.
+ * @property {string} source_locale  The locale a file is named without.
  * @property {string} default_theme
  * @property {string[]} locales
  * @property {string[]} themes
@@ -81,11 +84,27 @@ function loadConfig() {
     if (routes.includes(from)) throw new Error(`${SITE_FILE}: redirects sends ${from} away, which is a route of the site`);
     if (!routes.includes(to)) throw new Error(`${SITE_FILE}: redirects sends ${from} to ${to}, which is no route of the site`);
   }
+  // The first part of an address is where its language stands. A route or a
+  // listed address that begins with the name of one would be read as the
+  // home page, or as another page, in that language. And a route that ends
+  // the way a file's name does would be read as a file by everything that
+  // tells a page from a file by its name (lib/site.js, the links).
+  const first = (/** @type {string} */ address) => address.split('/')[1].toLowerCase();
+  for (const [what, address] of [
+    ...routes.map((route) => ['the router names the route', route]),
+    ...site.redirects.map(({ from }) => [`${SITE_FILE}: redirects sends on`, from]),
+    ['config.yaml: not_found_route is', own.not_found_route],
+  ]) {
+    if (site.locales.includes(first(address))) throw new Error(`${what} ${address}, which begins with the name of a language`);
+  }
+  const dotted = routes.filter((route) => isFilePath(route));
+  if (dotted.length > 0) throw new Error(`the router names ${dotted.join(', ')}: a route that ends in an extension is read as a file`);
 
   return {
     production_url: site.url,
     locales: site.locales,
     default_locale: site.defaultLocale,
+    source_locale: site.sourceLocale,
     // The light theme is the one a first visit gets, and the one a document
     // is named without.
     themes: [site.themes.light, site.themes.dark],
@@ -138,11 +157,28 @@ function collectPageFiles(config) {
     const page = pages.get(route);
     if (!page) throw new Error(`The router has no page for ${route}`);
 
-    for (const locale of config.locales) {
-      // The body in this locale, or the default locale's where a page has not
-      // been translated: the fallback the application itself makes.
-      const named = locale === config.default_locale ? 'index.mdx' : `index.${locale}.mdx`;
-      const body = [named, 'index.mdx'].map((name) => join(page.content, name)).find((file) => existsSync(file));
+    // A page written in MDX has a body in every locale: its address under a
+    // locale serves that body or nothing, and no page is drawn from another
+    // language's.
+    const bodies = config.locales.map((locale) => join(page.content, fileIn({ sourceLocale: config.source_locale }, 'index', locale, 'mdx')));
+    const written = bodies.filter((file) => existsSync(file));
+    if (written.length > 0 && written.length < bodies.length) {
+      const lacking = bodies.filter((file) => !existsSync(file)).map((file) => relative(PROJECT_ROOT, file).split(sep).join('/'));
+      throw new Error(`${route} is not written in every language of the site: ${lacking.join(', ')} is not there`);
+    }
+
+    // A page that keeps what it says of itself beside its body (a post's
+    // meta.json) says it in every locale too: its title is drawn from there
+    // in the language of the document, and from no other.
+    const said = join(page.content, 'meta.json');
+    if (existsSync(said)) {
+      const { seo } = JSON.parse(readFileSync(said, 'utf8'));
+      const untitled = config.locales.filter((locale) => typeof seo?.[locale]?.title !== 'string' || seo[locale].title.trim() === '');
+      if (untitled.length > 0) throw new Error(`${route}: ${relative(PROJECT_ROOT, said).split(sep).join('/')} gives no title in ${untitled.join(', ')}`);
+    }
+
+    for (const [at, locale] of config.locales.entries()) {
+      const body = existsSync(bodies[at]) ? bodies[at] : undefined;
 
       const keys = new Set();
       for (const module of body ? [page.component, body] : [page.component]) {
@@ -226,14 +262,24 @@ async function prerenderRoute(render, shell, files, fonts, route, locale, theme,
   // Filename pattern: index[.theme][.locale].html
   const outputFile = route === '/' ? 'index' : `${route.replace(/^\//, '')}/index`;
   const themeSuffix = theme === config.default_theme ? '' : `.${theme}`;
-  const localeSuffix = locale === config.default_locale ? '' : `.${locale}`;
-  const outputPath = join(DIST_DIR, `${outputFile}${themeSuffix}${localeSuffix}.html`);
+  const outputPath = join(DIST_DIR, fileIn({ sourceLocale: config.source_locale }, `${outputFile}${themeSuffix}`, locale, 'html'));
 
   const label = `${route} [${locale}] [${theme}]`;
   log.info(`Rendering ${label}`);
 
   try {
-    const rendered = await render(`${config.production_url}${route}`, locale, theme);
+    // The address the document is served at. The application reads its
+    // language from there, as it does in the browser.
+    const rendered = await render(`${config.production_url.replace(/\/$/, '')}${addressIn(locale, route)}`, locale, theme);
+
+    // A page names its own address to a search engine (canonical). A document
+    // that names another one would send its readers there.
+    const own = `${config.production_url.replace(/\/$/, '')}${addressIn(locale, route)}`;
+    const canonical = (rendered.head?.links ?? []).find((/** @type {{ rel: string }} */ link) => link.rel === 'canonical')?.href;
+    if (canonical !== undefined && canonical !== own) {
+      log.error(`${label} names ${canonical} as its address, and is served at ${own}`);
+      return null;
+    }
 
     // React marks a part that was still loading, or that failed, when the
     // render ended. Such a part would be the loading indicator in the file,
@@ -347,6 +393,7 @@ function generateWorker(config) {
   const workerCode = workerTemplate
     .replace('__LOCALES__', JSON.stringify(config.locales))
     .replace('__DEFAULT_LOCALE__', `'${config.default_locale}'`)
+    .replace('__SOURCE_LOCALE__', `'${config.source_locale}'`)
     .replace('__THEMES__', JSON.stringify(config.themes))
     .replace('__DEFAULT_THEME__', `'${config.default_theme}'`)
     .replace('__ROUTES__', JSON.stringify(config.routes))
@@ -361,10 +408,14 @@ function generateWorker(config) {
 }
 
 /**
- * Generate sitemap.xml from routes and config. A page stands in it with the
- * date it gives itself (lastmod). A page that gives none has no date here
- * either: the day of the build would say that every page changed in every
- * build.
+ * Generate sitemap.xml from routes and config. A page stands in it once for
+ * each language, at the address that language is served at, and every entry
+ * names all of them: itself, the others, and under x-default the one an
+ * address without a language is sent to. That is the list the page's own
+ * document carries (src/shared/seo/SEO.tsx). An address without a language
+ * is no page and is not listed. A page stands with the date it gives itself
+ * (lastmod). A page that gives none has no date here either: the day of the
+ * build would say that every page changed in every build.
  * @param {Config} config
  * @param {RenderedDocument[]} documents
  */
@@ -372,26 +423,21 @@ function generateSitemap(config, documents) {
   const changed = new Map(documents.filter((document) => document.changed).map((document) => [document.route, document.changed]));
   const productionUrl = config.production_url.replace(/\/$/, '');
   const listed = config.routes.filter((route) => !config.unlisted_routes.includes(route));
+  const at = (/** @type {string} */ locale, /** @type {string} */ route) => `${productionUrl}${addressIn(locale, route)}`;
 
-  const urls = listed.map((route) => {
-    const loc = route === '/' ? productionUrl + '/' : `${productionUrl}${route}`;
+  const urls = listed.flatMap((route) => {
+    const alternates = config.locales.map((locale) => `    <xhtml:link rel="alternate" hreflang="${locale}" href="${at(locale, route)}" />`);
+    alternates.push(`    <xhtml:link rel="alternate" hreflang="x-default" href="${at(config.default_locale, route)}" />`);
 
-    // hreflang alternates: the default locale is canonical at the BARE url
-    // (matching the page's own <link rel="canonical">); only non-default
-    // locales carry ?locale= (the Worker negotiates and serves that variant).
-    const alternates = config.locales.map((altLocale) => {
-      const altLoc = altLocale === config.default_locale ? loc : `${loc}?locale=${altLocale}`;
-      return `    <xhtml:link rel="alternate" hreflang="${altLocale}" href="${altLoc}" />`;
-    });
-    alternates.push(`    <xhtml:link rel="alternate" hreflang="x-default" href="${loc}" />`);
-
-    return [
-      '  <url>',
-      `    <loc>${loc}</loc>`,
-      ...(changed.has(route) ? [`    <lastmod>${changed.get(route)}</lastmod>`] : []),
-      ...alternates,
-      '  </url>',
-    ].join('\n');
+    return config.locales.map((locale) =>
+      [
+        '  <url>',
+        `    <loc>${at(locale, route)}</loc>`,
+        ...(changed.has(route) ? [`    <lastmod>${changed.get(route)}</lastmod>`] : []),
+        ...alternates,
+        '  </url>',
+      ].join('\n')
+    );
   });
 
   const sitemap = [
@@ -404,7 +450,7 @@ function generateSitemap(config, documents) {
   ].join('\n');
 
   writeFileSync(join(DIST_DIR, 'sitemap.xml'), sitemap, 'utf-8');
-  log.info(`Sitemap generated (${listed.length} URLs)`);
+  log.info(`Sitemap generated (${urls.length} URLs)`);
 }
 
 /**
