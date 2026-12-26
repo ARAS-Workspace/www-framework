@@ -1,14 +1,12 @@
 // Written in during the build (prerender.js): the locales from the language
-// module's languages.json, the default one, the one a file is named without,
-// the themes and the redirects from src/local/site.json, the routes from the
-// router, the not-found route from
+// module's languages.json, the default one, the themes and the redirects from
+// src/local/site.json, the routes from the router, the not-found route from
 // config.yaml, the policies documents are sent with from lib/csp.js and the
-// site's own sources.
+// site's own sources, and the name of a document's file from lib/site.js.
 // noinspection JSUnresolvedVariable,JSUnresolvedReference
 
 const LOCALES = __LOCALES__;
 const DEFAULT_LOCALE = __DEFAULT_LOCALE__;
-const SOURCE_LOCALE = __SOURCE_LOCALE__;
 const THEMES = __THEMES__;
 const DEFAULT_THEME = __DEFAULT_THEME__;
 const ROUTES = __ROUTES__;
@@ -17,6 +15,9 @@ const NOT_FOUND_ROUTE = __NOT_FOUND_ROUTE__;
 const CONTENT_SECURITY_POLICY = __CONTENT_SECURITY_POLICY__;
 const PERMISSIONS_POLICY = __PERMISSIONS_POLICY__;
 const NONCE_PLACEHOLDER = __NONCE_PLACEHOLDER__;
+// The name of the file a document is written to, by its theme and its locale:
+// the function the prerender names the documents with, as it stands there.
+const documentFile = __DOCUMENT_FILE__;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The site's edge worker. Every request flows through seven stages, in order:
@@ -26,7 +27,7 @@ const NONCE_PLACEHOLDER = __NONCE_PLACEHOLDER__;
 //   2. the route             is the path one of the site's own pages?
 //   3. static files          any other dotted path; a miss is a real 404
 //   4. markdown negotiation  Accept: text/markdown → this page's llms text
-//   5. the document          index[.theme][.locale].html
+//   5. the document          index.<theme>.<locale>.html
 //   6. not found             every other path: 404, the app's not-found document
 //
 // The order is correctness, not style: llms paths end in `.txt`, so stage 3
@@ -48,8 +49,12 @@ const NONCE_PLACEHOLDER = __NONCE_PLACEHOLDER__;
 //
 // The worker knows the site's pages. The build bakes the list of prerendered
 // routes in (ROUTES, next to the locales and themes), so a path either names a
-// page or it does not. Pages answers a file it cannot find with the home
-// document and a 200; no stage reads that answer as a hit.
+// page or it does not. The asset store answers a file it does not hold with
+// a 404: the build leaves no index.html at the root of dist/, which is what
+// the store would answer every miss with, under a 200. It also answers a
+// path from the file of the same name with .html after it, so a document has
+// a second path there (/company/index.g90.tr). No stage reads an HTML answer
+// to a file's path as a hit.
 //
 // A path that names no page may still lead to one: the site lists the
 // addresses its pages moved from, and the ones another page stands in for
@@ -203,20 +208,18 @@ function sendTo(location, status) {
 
 /**
  * The files one page may be served from in a language, the one in the
- * visitor's theme first: index[.theme][.locale].html. The file of the
- * source language is named without it, as the sources are. A page is never
- * served from the file of another language: an address names its language,
- * and what stands there is that page or nothing.
+ * visitor's theme first, then the one in the default theme: each by its
+ * whole name, index.<theme>.<locale>.html. A page is never served from the
+ * file of another language: an address names its language, and what stands
+ * there is that page or nothing.
  * @param {string} route
  * @param {string} locale
  * @param {string} theme
  * @returns {string[]}
  */
 function documentCandidates(route, locale, theme) {
-  const basePath = route === '/' ? '/index' : `${route}/index`;
-  const themeSuffix = theme === DEFAULT_THEME ? '' : `.${theme}`;
-  const localeSuffix = locale === SOURCE_LOCALE ? '' : `.${locale}`;
-  return [...new Set([`${basePath}${themeSuffix}${localeSuffix}.html`, `${basePath}${localeSuffix}.html`])];
+  const folder = route === '/' ? '' : route;
+  return [...new Set([theme, DEFAULT_THEME])].map((name) => `${folder}/${documentFile(name, locale)}`);
 }
 
 /**
@@ -306,8 +309,9 @@ async function notFound(env, url, request, locale, theme) {
  */
 async function tryServeMarkdown(env, url, locale, dir) {
   const r = await env.ASSETS.fetch(new URL(`${dir}/${locale}.txt`, url.origin).toString());
-  // Pages answers a missing asset with the SPA shell (200 HTML), so a real
-  // hit must not be HTML — otherwise the app shell ships as markdown.
+  // A text the store does not hold is a 404 there. A hit is never HTML: a
+  // store that answered a miss with a document (an index.html at the root
+  // of dist/) would otherwise ship that document as markdown.
   if (r.status !== 200 || /text\/html/i.test(r.headers.get('content-type') || '')) return null;
   const headers = new Headers(r.headers);
   headers.set('Content-Type', 'text/markdown; charset=utf-8');
@@ -386,14 +390,17 @@ export default {
     // ── 3. Static files ──────────────────────────────────────────────────────
     // Any dotted path that is not a page and not an .html address. A file is
     // served at its own path, with no language before it. A miss is a
-    // real, uncacheable 404, wherever the file would have lived. Pages answers
-    // a missing file with the home document instead, and stamping that
-    // document with an asset's Cache-Control once pinned HTML under a hashed
-    // .js URL as immutable for a year — the loader MIME-rejected it on every
-    // later load (the white "Hata" page). A file is never an HTML document
-    // here, so HTML means the platform found nothing. A 200/206/304 for a real
-    // file passes through untouched — revalidations and range requests must
-    // not be swallowed.
+    // real, uncacheable 404, wherever the file would have lived. A file is
+    // never an HTML document here, so an HTML answer is a miss too. The store
+    // answers a path from the file of the same name with .html after it:
+    // asked for /company/index.g90.tr it gives the document, which would
+    // leave here as a plain file, with no nonce and no policy. And a store
+    // that held an index.html at its root would answer every miss with it:
+    // stamping that document with an asset's Cache-Control once pinned HTML
+    // under a hashed .js URL as immutable for a year — the loader
+    // MIME-rejected it on every later load (the white "Hata" page). A
+    // 200/206/304 for a real file passes through untouched — revalidations
+    // and range requests must not be swallowed.
     if (!resolved && url.pathname.includes('.') && !/\.html$/i.test(url.pathname)) {
       const res = await env.ASSETS.fetch(request);
       const isHtml = /text\/html/i.test(res.headers.get('content-type') || '');
@@ -425,13 +432,12 @@ export default {
     }
 
     // ── 5. The document ──────────────────────────────────────────────────────
-    // Pattern: index[.theme][.locale].html, the visitor's theme first. A
+    // Pattern: index.<theme>.<locale>.html, the visitor's theme first. A
     // page in the wrong colours is still the page, so a missing theme falls to
-    // the file without one. The build renders every variant of every route
-    // and fails when one is missing; that, and not the chain, is what
-    // guarantees the first candidate. On Pages a missing variant would come
-    // back as the home document with a 200, so the tail can only catch a miss
-    // where the asset store reports one.
+    // the file of the default one. The build renders every variant of every
+    // route and fails when one is missing; that, and not the chain, is what
+    // guarantees the first candidate. The asset store reports a missing
+    // variant with a 404, and the chain goes on to the next.
     for (const candidate of documentCandidates(route, locale, theme)) {
       try {
         const response = await env.ASSETS.fetch(new URL(candidate, url.origin).toString());

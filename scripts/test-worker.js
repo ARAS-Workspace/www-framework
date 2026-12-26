@@ -45,6 +45,10 @@
  * names of the site is under the language it is written in, and is there
  * when it is asked for.
  *
+ * A file of the site a document names is there as well: the scripts, style
+ * sheets, fonts, icons and images of its head, and the files of its
+ * structured data.
+ *
  * The last section is the exception to the first paragraph. The worker has an
  * answer for a file that is missing, and a whole build misses none. There the
  * worker of the build is called in this process, over a store that holds only
@@ -69,7 +73,7 @@ import yaml from 'js-yaml';
 import { loadEnv } from 'vite';
 import { contentSecurityPolicy, NONCE_PLACEHOLDER, NONCE_SOURCE, PERMISSIONS_POLICY } from './lib/csp.js';
 import { buildRouteList, buildRouteMap } from './lib/route-sources.js';
-import { addressIn, fileIn, isFilePath, readSite } from './lib/site.js';
+import { addressIn, documentFile, fileIn, isFilePath, readSite, readTexts } from './lib/site.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '../..');
@@ -96,11 +100,6 @@ if (!existsSync(path.join(DIST, '_worker.js'))) {
   process.exit(1);
 }
 
-const indexHtml = readFileSync(path.join(DIST, 'index.html'), 'utf8');
-const HASHED_JS = indexHtml.match(/\/assets\/index-[\w-]{8}\.js/)?.[0];
-const HASHED_CSS = indexHtml.match(/\/assets\/index-[\w-]{8}\.css/)?.[0];
-const assetNames = readdirSync(path.join(DIST, 'assets'));
-const HASHED_WOFF2 = assetNames.find((n) => n.endsWith('.woff2'));
 // The routes are not read from the build: they are the site's, taken from the
 // router through the library the prerender takes them from. A build that
 // lacks one of them fails the route tests.
@@ -109,17 +108,30 @@ const ROUTES = buildRouteList(...ROUTER);
 // The folder each page is written in, by its route.
 const PAGES = buildRouteMap(...ROUTER);
 // What the site says of itself, from the files the build reads it from: its
-// address, the language an address without one is sent to, the language a
-// file is named without, the routes its site map leaves out and the
-// addresses it sends on (src/local/site.json), and the languages it is served
-// in (the language module's languages.json). The address the not-found
-// document is rendered from and the fonts every document names are the
-// prerender's own settings (its config.yaml).
+// address, the language an address without one is sent to, the routes its
+// site map leaves out and the addresses it sends on (src/local/site.json),
+// and the languages it is served in (the language module's languages.json).
+// The address the not-found document is rendered from and the fonts every
+// document names are the prerender's own settings (its config.yaml).
 const SITE = readSite(ROOT);
 const ORIGIN = SITE.url.replace(/\/$/, '');
 const { not_found_route: NOT_FOUND_ROUTE, preload_fonts: FONTS = [] } = yaml.load(
   readFileSync(path.join(__dirname, 'utils/prerender-utility/config.yaml'), 'utf8')
 );
+
+// The script and the style sheet of every document are read out of one the
+// build wrote: the not-found document, which names only what every document
+// does. It is asked for by the name the build gives a document (lib/site.js).
+const SHELL_DOCUMENT = `${NOT_FOUND_ROUTE}/${documentFile(SITE.themes.light, SITE.defaultLocale)}`;
+if (!existsSync(path.join(DIST, SHELL_DOCUMENT))) {
+  console.error(`[test-worker] dist${SHELL_DOCUMENT} not found — run \`npm run prod\` first`);
+  process.exit(1);
+}
+const shellHtml = readFileSync(path.join(DIST, SHELL_DOCUMENT), 'utf8');
+const HASHED_JS = shellHtml.match(/\/assets\/index-[\w-]{8}\.js/)?.[0];
+const HASHED_CSS = shellHtml.match(/\/assets\/index-[\w-]{8}\.css/)?.[0];
+const assetNames = readdirSync(path.join(DIST, 'assets'));
+const HASHED_WOFF2 = assetNames.find((n) => n.endsWith('.woff2'));
 
 if (!HASHED_JS || !HASHED_CSS || !HASHED_WOFF2) {
   console.error('[test-worker] could not locate hashed js/css/woff2 fixtures in dist/');
@@ -150,11 +162,35 @@ const ONE_PAGE = 'the home page is the only page';
 // path its files stand under. It is the home page where there is no other.
 const PAGE = SUBPAGES[0] ?? '/';
 const UNDER = PAGE.replace(/\/$/, '');
-// The pages that ship an llms text (the committed llms/ folder of the page,
-// which the build copies), and the ones that do not.
-const hasText = (route) => LOCALES.every((locale) => existsSync(path.join(PAGES.get(route), 'llms', `${locale}.txt`)));
+// The pages that ship an llms text (the committed llms.<language>.txt files of
+// the page, which the build copies), and the ones that do not. Asked of the
+// reader the build copies them by (lib/site.js): the suite and the build
+// cannot differ on which page has one.
+const TEXTS_OF = new Map();
+try {
+  for (const route of ROUTES) TEXTS_OF.set(route, readTexts(ROOT, SITE, PAGES.get(route)));
+} catch (error) {
+  console.error(`[test-worker] ${error.message}`);
+  process.exit(1);
+}
+// Asked of a route of the site alone. Of another one the map holds nothing,
+// which is not the answer of a page that ships no text: the suite stops there.
+const hasText = (route) => {
+  if (!TEXTS_OF.has(route)) {
+    console.error(`[test-worker] ${route} is no route of the site: the suite does not know whether it ships an llms text`);
+    stopServer();
+    process.exit(1);
+  }
+  return TEXTS_OF.get(route) !== null;
+};
 const WITH_TEXT = SUBPAGES.filter(hasText);
-const WITHOUT_TEXT = SUBPAGES.filter((route) => !existsSync(path.join(PAGES.get(route), 'llms')));
+const WITHOUT_TEXT = SUBPAGES.filter((route) => !hasText(route));
+// The file a page's document is written to in a language and a theme, from
+// the root of the build: the name is the build's own rule (lib/site.js).
+const documentOf = (route, locale, theme) => `${route === '/' ? '' : route}/${documentFile(theme, locale)}`;
+// Every document of the build: each page and the not-found document, in each
+// language and each of the two themes.
+const BUILT = [...ROUTES, NOT_FOUND_ROUTE].flatMap((route) => LOCALES.flatMap((locale) => [LIGHT, DARK].map((theme) => documentOf(route, locale, theme))));
 // An address no page and no file stands behind.
 const NOWHERE = '/no-page-stands-here';
 // The address of a page in a language, from the root of the site.
@@ -408,8 +444,8 @@ async function run() {
   });
 
   await testIf(SUBPAGES.length > 0, ONE_PAGE, 'a theme the site does not have, and a query it does not read, leave a subpage as it is', async () => {
-    // The home page hides such a value: the asset store answers a file it does
-    // not hold with the home document. A subpage shows it.
+    // Held on a page beside the home page too, in each language: what is
+    // served is the whole document the page serves by default.
     for (const locale of LOCALES) {
       const own = await read(at(locale, PAGE));
       for (const [asked, cookie] of [[at(locale, PAGE), `preferred_theme=${LONGER_THEME}`], [`${at(locale, PAGE)}?theme=${DARK}&lang=${UNKNOWN}`, '']]) {
@@ -438,7 +474,7 @@ async function run() {
         expect(header(r, 'content-language') === locale, `/${locale}${name}: Content-Language ${header(r, 'content-language')}`);
         expect(header(r, 'cache-control') === 'no-cache', `/${locale}${name}: Cache-Control ${header(r, 'cache-control')}`);
         expect(header(r, 'vary') === 'Accept, Cookie', `/${locale}${name}: Vary ${header(r, 'vary')}`);
-        expect(!/^\s*<!doctype/i.test(r.body), `/${locale}${name}: the body is the HTML shell`);
+        expect(!/^\s*<!doctype/i.test(r.body), `/${locale}${name}: the body is an HTML document`);
         bodies.add(sha(r.body));
       }
       expect(bodies.size === LOCALES.length, `${name}: ${bodies.size} distinct texts for ${LOCALES.length} languages`);
@@ -496,7 +532,7 @@ async function run() {
     for (const name of WHOLE) expectSentOn(await probe(`/${OTHER}/${name}`), `/${OTHER}/${name}`, `/${OTHER}${name}`);
   });
 
-  await testIf(WITHOUT_TEXT.length > 0, 'every page ships an llms text', 'a route without llms/ answers a real 404, not the shell, and is not sent on to one', async () => {
+  await testIf(WITHOUT_TEXT.length > 0, 'every page ships an llms text', 'a page that ships no llms text answers a real 404 where one would stand, and is not sent on to one', async () => {
     for (const route of WITHOUT_TEXT) {
       for (const asked of [`${at(OTHER, route)}/llms.txt`, `${route}/llms.txt`, `${route}/llms.txt?locale=${OTHER}`]) {
         const r = await probe(asked);
@@ -618,11 +654,22 @@ async function run() {
     }
   });
 
-  await test('an .html address with no page behind it is a 404, a variant file by its name included', async () => {
-    const variants = [`${UNDER}/${fileIn(SITE, 'index', OTHER, 'html')}`, `${UNDER}/${fileIn(SITE, 'index', DEFAULT, 'html')}`, `/index.${DARK}.html`].filter((file) => !file.endsWith('/index.html'));
-    for (const asked of ['/no-such.html', `/${OTHER}/no-such.html`, ...variants, ...variants.map((file) => `/${OTHER}${file}`), `/${OTHER}.html`]) {
+  await test('an .html address with no page behind it is a 404', async () => {
+    for (const asked of ['/no-such.html', `/${OTHER}/no-such.html`, `/${OTHER}.html`]) {
       const r = await read(asked);
       expect(r.status === 404, `${asked}: status ${r.status}`);
+    }
+  });
+
+  await test(`a document asked for by the name of its file is a 404, in each language and theme: each of the ${BUILT.length} documents of the build`, async () => {
+    for (const file of BUILT) {
+      // The name asked for is one the build wrote: a name no build writes would be a 404 for another reason.
+      expect(existsSync(path.join(DIST, file)), `dist${file}: the build wrote no such document`);
+      for (const asked of [file, ...LOCALES.map((locale) => `/${locale}${file}`)]) {
+        const r = await read(asked);
+        expect(r.status === 404, `${asked}: status ${r.status}`);
+        expect(r.body.includes('error-page-section'), `${asked}: not the not-found document`);
+      }
     }
   });
 
@@ -723,7 +770,21 @@ async function run() {
     for (const locale of LOCALES) {
       const r = await read(`/llms-full/${locale}.txt`);
       expect(r.status === 200, `/llms-full/${locale}.txt: status ${r.status}`);
-      expect(!/^\s*<!doctype/i.test(r.body), `/llms-full/${locale}.txt: the body is the HTML shell`);
+      expect(!/^\s*<!doctype/i.test(r.body), `/llms-full/${locale}.txt: the body is an HTML document`);
+    }
+  });
+
+  await test('the name of a document without .html is no file: a plain 404, for each document of the build', async () => {
+    // The asset store answers a path from the file of that name with .html
+    // after it, so each document has a second path there. Served from it, a
+    // document would leave as a file: no nonce, no policy.
+    for (const file of BUILT) {
+      const asked = file.replace(/\.html$/, '');
+      const r = await read(asked);
+      expect(r.status === 404, `${asked}: status ${r.status}`);
+      expect(header(r, 'content-type').startsWith('text/plain'), `${asked}: ${header(r, 'content-type')}`);
+      expect(r.body === 'Not Found\n', `${asked}: the body is not the plain answer`);
+      expect(header(r, 'cache-control') === 'no-store', `${asked}: Cache-Control ${header(r, 'cache-control')}`);
     }
   });
 
@@ -765,7 +826,7 @@ async function run() {
     expect(header(r, 'content-type').startsWith('text/html'), header(r, 'content-type'));
   });
 
-  await testIf(WITHOUT_TEXT.length > 0, 'every page ships an llms text', 'a route without llms/ falls through to HTML instead of 406', async () => {
+  await testIf(WITHOUT_TEXT.length > 0, 'every page ships an llms text', 'a page that ships no llms text falls through to HTML instead of 406', async () => {
     for (const route of WITHOUT_TEXT) {
       const r = await read(at(OTHER, route), { accept: 'text/markdown' });
       expect(r.status === 200, `${at(OTHER, route)}: status ${r.status}`);
@@ -775,6 +836,24 @@ async function run() {
   });
 
   section('5. The document — one for each page, language and theme');
+
+  await test('dist/ holds no index.html: the asset store has no document to answer a miss with', async () => {
+    expect(!existsSync(path.join(DIST, 'index.html')), 'dist/index.html is there: the store would answer every file it does not hold with it, under a 200');
+  });
+
+  await test(`the documents of the build are the ${BUILT.length} the site has, each named index.<theme>.<language>.html`, async () => {
+    // Read off dist/ itself, and held to the form in words: a name written
+    // another way would be asked for the same way by a worker built with it.
+    const name = new RegExp(`^index\\.(${[LIGHT, DARK].join('|')})\\.(${LOCALES.join('|')})\\.html$`);
+    const written = readdirSync(DIST, { recursive: true })
+      .map((file) => `/${file.split(path.sep).join('/')}`)
+      .filter((file) => file.endsWith('.html'));
+    for (const file of written) {
+      expect(name.test(path.posix.basename(file)), `dist${file}: not named index.<theme>.<language>.html`);
+      expect(BUILT.includes(file), `dist${file}: no page of the site stands there`);
+    }
+    for (const file of BUILT) expect(written.includes(file), `dist${file}: not written`);
+  });
 
   await test('the full matrix resolves: every page, in each language and each theme', async () => {
     for (const route of ROUTES) {
@@ -810,7 +889,7 @@ async function run() {
         bodies.add(code.join(' '));
       }
       // A page written in MDX has a file for each language it is written in.
-      const written = LOCALES.filter((locale) => existsSync(path.join(PAGES.get(route), fileIn(SITE, 'index', locale, 'mdx'))));
+      const written = LOCALES.filter((locale) => existsSync(path.join(PAGES.get(route), fileIn('index', locale, 'mdx'))));
       expect(written.length === 0 || written.length === LOCALES.length, `${route}: written in ${written.join(', ')} alone`);
       expect(written.length < 2 || bodies.size === written.length, `${route}: ${bodies.size} set(s) of scripts for a text in ${written.join(', ')}`);
     }
@@ -840,18 +919,37 @@ async function run() {
     }
   });
 
-  await test('every script, style sheet and font a document names is served as one', async () => {
+  // Every file of the site the head of a document names: what a <link> holds
+  // as its href and a <meta> as its content (an icon, the manifest, the image
+  // of og:image and twitter:image), where it is an address of the site and
+  // names a file by the rule a file is told from a page with (lib/site.js).
+  const filesNamed = (r) =>
+    [...tags(r, 'link').map((link) => link.href), ...tags(r, 'meta').map((meta) => meta.content)]
+      .filter((held) => held !== undefined)
+      .map((held) => plain(held))
+      .map((held) => (held.startsWith(`${ORIGIN}/`) ? held.slice(ORIGIN.length) : held))
+      .filter((held) => held.startsWith('/') && !held.startsWith('//') && isFilePath(held));
+
+  await test('every script, style sheet and font a document names is served as one, and every other file its head names is there', async () => {
     const files = new Map();
+    const others = new Map();
     for (const page of DOCUMENTS) {
       const r = await read(page);
       for (const file of named(r, 'modulepreload')) files.set(file, 'javascript');
       for (const file of named(r, 'stylesheet')) files.set(file, 'text/css');
-      // React preloads an image of the page the same way: only the fonts are asked here.
+      // React preloads an image of the page the same way: only the fonts are held to a type here.
       for (const link of tags(r, 'link')) if (link.rel === 'preload' && link.as === 'font') files.set(link.href, 'font/woff2');
+      for (const file of filesNamed(r)) if (!others.has(file)) others.set(file, page);
     }
     for (const [file, type] of files) {
       const r = await read(file);
       expect(r.status === 200 && header(r, 'content-type').includes(type), `${file}: ${r.status}, ${header(r, 'content-type')}`);
+    }
+    // Each of the others is asked for once, whichever documents name it.
+    for (const [file, page] of others) {
+      if (files.has(file)) continue;
+      const r = await read(file);
+      expect(r.status === 200, `${page}: names ${file}, which answers ${r.status}`);
     }
   });
 
@@ -1171,8 +1269,9 @@ async function run() {
   const isPageNode = (type) => /(?:^|,)(?:[A-Za-z]*Page|Blog|BlogPosting|Article|NewsArticle|ListItem)(?:,|$)/.test(type);
   const PAGE_KEYS = ['url', 'item', 'mainEntityOfPage'];
 
-  await test('structured data names the site at its root, a page under the language of the document, and a file where it lies', async () => {
+  await test('structured data names the site at its root, a page under the language of the document, and a file where it lies: each page and file it names is there', async () => {
     const pages = new Map();
+    const files = new Map();
     for (const locale of LOCALES) {
       for (const route of ROUTES) {
         const where = at(locale, route);
@@ -1189,6 +1288,7 @@ async function run() {
             expect(!(isPageNode(type) && PAGE_KEYS.includes(key)), `${what}: a page named by the address of the site, which serves no page`);
           } else if (isFilePath(pathname)) {
             expect(languageOf(pathname) === null, `${what}: a file under a language`);
+            files.set(pathname, where);
           } else {
             expect(languageOf(pathname) === locale, `${what}: a page that is not under ${locale}`);
             pages.set(pathname, where);
@@ -1196,7 +1296,8 @@ async function run() {
         }
       }
     }
-    for (const [pathname, where] of pages) {
+    // Each is asked for once, whichever documents name it.
+    for (const [pathname, where] of [...pages, ...files]) {
       const r = await read(pathname);
       expect(r.status === 200, `${where}: names ${pathname}, which answers ${r.status}`);
     }
@@ -1346,18 +1447,18 @@ async function run() {
   const { default: worker } = await import(pathToFileURL(path.join(DIST, '_worker.js')).href);
   const TYPES = { '.html': 'text/html', '.txt': 'text/plain', '.js': 'text/javascript' };
   // Ask the worker over a store of the files given, each holding its own path
-  // as its text. One the store does not hold is a 404 there.
-  const askOver = async (files, pathname, headers = {}) => {
+  // as its text. One the store does not hold is a 404 there. A file is
+  // answered with the type of its extension, or with the one a test names
+  // for it.
+  const askOver = async (files, pathname, headers = {}, types = {}) => {
     const fetch = async (asked) => {
       const file = new URL(asked.url ?? asked).pathname;
       if (!files.includes(file)) return new Response('', { status: 404 });
-      return new Response(file, { headers: { 'Content-Type': TYPES[path.extname(file)] } });
+      return new Response(file, { headers: { 'Content-Type': types[file] ?? TYPES[path.extname(file)] } });
     };
     const res = await worker.fetch(new Request(ORIGIN + pathname, { headers }), { ASSETS: { fetch } });
     return { status: res.status, headers: res.headers, body: await res.text() };
   };
-  // The file a page's document is written to, in a language and a theme.
-  const documentOf = (route, locale, theme) => `${route === '/' ? '' : route}/${fileIn(SITE, `index${theme === LIGHT ? '' : `.${theme}`}`, locale, 'html')}`;
   const IN_DARK = { cookie: `preferred_theme=${DARK}` };
 
   await test('a page without its llms text in a language is a plain 404 there: no text of another language is served', async () => {
@@ -1370,6 +1471,29 @@ async function run() {
       }
       const there = await askOver([held], `${at(other, PAGE)}/llms.txt`);
       expect(there.status === 200 && there.body === held, `${at(other, PAGE)}/llms.txt: ${there.status}, ${there.body}`);
+    }
+  });
+
+  await test('an HTML answer where an llms text would stand is no text: a plain 404 at the address of the text, and the document of the page for a client that asks for markdown', async () => {
+    // A store that answers a miss with a document does so under a 200, as
+    // HTML: the type is all that tells such an answer from a text.
+    const asMarkdown = { accept: 'text/markdown' };
+    for (const locale of LOCALES) {
+      const held = `${UNDER}/llms/${locale}.txt`;
+      const pageDocument = documentOf(PAGE, locale, LIGHT);
+      const address = `${at(locale, PAGE)}/llms.txt`;
+      // Answered as a text, the file is the text at both addresses: what
+      // follows is the doing of its type alone.
+      for (const [asked, headers] of [[address, {}], [at(locale, PAGE), asMarkdown]]) {
+        const text = await askOver([held, pageDocument], asked, headers);
+        expect(text.status === 200 && text.body === held, `${asked}: ${text.status}, ${text.body}, not the text the store holds`);
+      }
+      const html = { [held]: 'text/html' };
+      const r = await askOver([held, pageDocument], address, {}, html);
+      expect(r.status === 404 && r.body === 'Not Found\n', `${address}: ${r.status}, ${JSON.stringify(r.body)}`);
+      const page = await askOver([held, pageDocument], at(locale, PAGE), asMarkdown, html);
+      expect(page.status === 200 && page.body === pageDocument, `${at(locale, PAGE)}: ${page.status}, ${page.body}, not the document of the page`);
+      expect(header(page, 'content-type').startsWith('text/html'), `${at(locale, PAGE)}: ${header(page, 'content-type')}`);
     }
   });
 

@@ -33,9 +33,9 @@
 // lang files at runtime, and its two props are the greeting a conversation
 // opens with and the name its history is stored under — so the rule is a
 // sentence per language. The language is the one the text is generated in, as
-// the generator names its outputs (`llms/tr.txt`). Every other rule derives its
+// the name of its body says it (`index.tr.mdx`). Every other rule derives its
 // text from the MDX and so is already in the page's own language; a fixed
-// English sentence would be the only foreign line in `llms/tr.txt`, and on
+// English sentence would be the only foreign line in `llms.tr.txt`, and on
 // such a page the only line at all. A language without a sentence here gets
 // the English one.
 

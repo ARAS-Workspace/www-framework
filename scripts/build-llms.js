@@ -12,15 +12,19 @@
  */
 
 /**
- * Copy each page's committed `llms/` directory into the built `dist/` output at
- * its route path, then concatenate those pages into `dist/llms-full/<locale>.txt`
- * — so the CF worker can serve both `/<locale>/…/llms.txt` and
- * `/<locale>/llms-full.txt` as static text. Runs after prerender in
- * `npm run prod`. A page that ships a text ships it in every language of the
- * site: the worker serves a text under its language or not at all.
+ * Copy each page's committed llms texts (`llms.<locale>.txt` in the page's
+ * folder) into the built `dist/` output, as `<route>/llms/<locale>.txt`, then
+ * concatenate those pages into `dist/llms-full/<locale>.txt` — so the CF
+ * worker can serve both `/<locale>/…/llms.txt` and `/<locale>/llms-full.txt`
+ * as static text. Runs after prerender in `npm run prod`. A page that ships a
+ * text ships it in every language of the site: the worker serves a text under
+ * its language or not at all. Which texts a page ships is read by the site's
+ * reader (lib/site.js), which stops on a page that ships some of them and on
+ * a text named for no language of the site. A site where no page ships a
+ * text stops the build here: the worker would have none to serve.
  *
  * `llms-full.txt` is a build artefact, not a committed file: it is a pure,
- * deterministic concatenation of the committed per-page `llms/` files, the same
+ * deterministic concatenation of the committed per-page texts, the same
  * way `robots.txt` and `sitemap.xml` are generated into `dist/` by prerender.js.
  * Route ↔ page directory comes from the router (lib/route-sources.js) — which
  * expands blog posts from disk — and the locales, the production URL and the
@@ -32,7 +36,6 @@
 
 import {
   existsSync,
-  readdirSync,
   mkdirSync,
   copyFileSync,
   readFileSync,
@@ -41,16 +44,17 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildRouteMap } from './lib/route-sources.js';
-import { addressIn, readIdentity, readSite, siteHost } from './lib/site.js';
+import { addressIn, readIdentity, readSite, readTexts, siteHost } from './lib/site.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const DIST = path.join(ROOT, 'dist');
 const log = (msg) => console.log(`[llms] ${msg}`);
-
-if (!existsSync(DIST)) {
-  console.error('[llms] dist/ not found — run the build first');
+const die = (msg) => {
+  console.error(`[llms] ${msg}`);
   process.exit(1);
-}
+};
+
+if (!existsSync(DIST)) die('dist/ not found — run the build first');
 
 const site = readSite(ROOT);
 const BASE_URL = site.url.replace(/\/$/, '');
@@ -86,8 +90,9 @@ function stripNotice(text) {
  * @returns {string}
  */
 function fullHeader(locale, pageCount) {
+  // The name of the site, as its identity says it in the language of the text.
   const { file, name } = readIdentity(ROOT, site, locale);
-  if (typeof name !== 'string' || name.length === 0) throw new Error(`${file}: name is not a name`);
+  if (typeof name !== 'string' || name.length === 0) throw new Error(`${file}: ${locale}.name is not a name`);
   const others = LOCALES.filter((l) => l !== locale)
     .map((l) => `**${l}:** ${BASE_URL}${addressIn(l, '/llms-full.txt')}`)
     .join(' · ');
@@ -118,51 +123,59 @@ function fullHeader(locale, pageCount) {
 
 const routeMap = buildRouteMap(path.join(ROOT, 'src/router/index.tsx'), path.join(ROOT, 'src'));
 
-let copied = 0;
+// Every page is read before anything is copied: a page that ships its text
+// in some languages, or a text that names no language of the site, stops the
+// build with nothing of it in dist/.
+/** @type {Array<{ route: string, texts: Record<string, string> }>} */
+const shipped = [];
 /** @type {string[]} */
 const missing = [];
 /** @type {string[]} */
-const partial = [];
+const wrong = [];
+for (const [route, dir] of [...routeMap].sort((a, b) => a[0].localeCompare(b[0]))) {
+  try {
+    const texts = readTexts(ROOT, site, dir);
+    if (texts) shipped.push({ route, texts });
+    else missing.push(route);
+  } catch (error) {
+    wrong.push(`${route}: ${error.message}`);
+  }
+}
+if (wrong.length > 0) die(wrong.join('\n[llms] '));
+if (shipped.length === 0) die('no page of the site ships an llms text (llms.<locale>.txt in the page\'s folder): the build would serve none');
+
 /** @type {Record<string, string[]>} */
 const sections = Object.fromEntries(LOCALES.map((l) => [l, []]));
-
-for (const [route, dir] of [...routeMap].sort((a, b) => a[0].localeCompare(b[0]))) {
-  const src = path.join(dir, 'llms');
-  const files = existsSync(src) ? readdirSync(src).filter((f) => f.endsWith('.txt')) : [];
-  if (files.length === 0) {
-    missing.push(route);
-    continue;
+for (const { texts } of shipped) {
+  for (const locale of LOCALES) sections[locale].push(stripNotice(readFileSync(texts[locale], 'utf8')));
+}
+// The whole file of each language is put together before anything is
+// written: an identity that does not give the site's name in a language
+// stops the build here.
+/** @type {Record<string, string>} */
+const full = {};
+for (const locale of LOCALES) {
+  try {
+    full[locale] = `${fullHeader(locale, sections[locale].length)}\n\n${SEPARATOR}\n\n${sections[locale].join(`\n\n${SEPARATOR}\n\n`)}\n`;
+  } catch (error) {
+    die(error.message);
   }
-  const lacking = LOCALES.filter((locale) => !files.includes(`${locale}.txt`));
-  if (lacking.length > 0) partial.push(`${route} (${lacking.map((locale) => `${locale}.txt`).join(', ')})`);
+}
+
+for (const { route, texts } of shipped) {
   // route '/' → dist/llms/ ; '/blog/merhaba-dunya' → dist/blog/merhaba-dunya/llms/
   const dest = path.join(DIST, route.replace(/^\//, ''), 'llms');
   mkdirSync(dest, { recursive: true });
-  for (const file of files) {
-    copyFileSync(path.join(src, file), path.join(dest, file));
-    const locale = path.basename(file, '.txt');
-    if (sections[locale]) {
-      sections[locale].push(stripNotice(readFileSync(path.join(src, file), 'utf8')));
-    }
-  }
-  copied += files.length;
+  for (const locale of LOCALES) copyFileSync(texts[locale], path.join(dest, `${locale}.txt`));
 }
 
-if (partial.length > 0) {
-  console.error(`[llms] a page ships its llms text in every language of the site or in none. Not there: ${partial.join('; ')}`);
-  process.exit(1);
-}
-
-log(`Copied ${copied} file(s) across ${routeMap.size - missing.length} page(s).`);
-if (missing.length) log(`No llms/: ${missing.join(', ')}`);
+log(`Copied ${shipped.length * LOCALES.length} file(s) across ${shipped.length} page(s).`);
+if (missing.length) log(`No llms text: ${missing.join(', ')}`);
 
 // llms-full — one file per locale, in the same route order as the copy pass
 const fullDir = path.join(DIST, 'llms-full');
 mkdirSync(fullDir, { recursive: true });
 for (const locale of LOCALES) {
-  const parts = sections[locale];
-  if (parts.length === 0) continue;
-  const out = `${fullHeader(locale, parts.length)}\n\n${SEPARATOR}\n\n${parts.join(`\n\n${SEPARATOR}\n\n`)}\n`;
-  writeFileSync(path.join(fullDir, `${locale}.txt`), out, 'utf8');
-  log(`llms-full/${locale}.txt — ${parts.length} page(s), ${(out.length / 1024).toFixed(1)} KB`);
+  writeFileSync(path.join(fullDir, `${locale}.txt`), full[locale], 'utf8');
+  log(`llms-full/${locale}.txt — ${sections[locale].length} page(s), ${(full[locale].length / 1024).toFixed(1)} KB`);
 }

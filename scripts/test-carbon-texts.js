@@ -14,12 +14,12 @@
  * The chat's English Carbon texts, held to the package they are a copy of.
  *
  * Carbon's chat component ships with an English language pack only. The lang
- * files of the chat (src/shared/ai-chat/lang) hold the texts of it that a
- * page can show, under "carbon", once for each language. The English file
- * holds Carbon's own text for them: a copy, made so that both files carry
- * the same keys. When a version of the package says one of them another
- * way, the copy still says the old words, and the page shows them in place
- * of Carbon's.
+ * files of the chat (src/shared/ai-chat/lang.<language>.json) hold the texts
+ * of it that a page can show, under "carbon", once for each language. The
+ * English file holds Carbon's own text for them: a copy, made so that both
+ * files carry the same keys. When a version of the package says one of them
+ * another way, the copy still says the old words, and the page shows them in
+ * place of Carbon's.
  *
  * This check reads the pack out of the installed package and compares the
  * copy with it, key by key. A text that is not the package's own fails the
@@ -36,7 +36,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const LANG = 'src/shared/ai-chat/lang/en.json';
+const LANG = 'src/shared/ai-chat/lang.en.json';
 const GROUP = 'carbon';
 const PACKAGE = 'node_modules/@carbon/ai-chat';
 // The file of the package that holds its English pack. The package gives the

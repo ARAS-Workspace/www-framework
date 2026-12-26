@@ -51,17 +51,22 @@ const DESIGN = 'src/local/brand/cover.ts';
 const POSTS_DIR = path.join(ROOT, 'src/pages/blog/posts');
 const OUT_DIR = path.join(ROOT, 'public/assets/blog');
 // The locales come from the site's reader, the author and the regions from
-// the site's SEO identity.
+// the site's SEO identity, each from the block of its own language.
 const site = readSite(ROOT);
 const LOCALES = site.locales;
 
 // The author of a post that names none is the site's, where the application
-// takes it too (meta.author ?? site.author.name).
-const OWNER_IDENTITY = readIdentity(ROOT, site, site.sourceLocale);
-const OWNER = OWNER_IDENTITY.author?.name;
-if (typeof OWNER !== 'string' || OWNER.length === 0) {
-  throw new Error(`${OWNER_IDENTITY.file}: author.name is not a name`);
-}
+// takes it too (meta.author ?? site.author.name): in the language of the
+// cover, as the page of that language names it.
+const OWNER = Object.fromEntries(
+  LOCALES.map((locale) => {
+    const { file, author } = readIdentity(ROOT, site, locale);
+    if (typeof author?.name !== 'string' || author.name.length === 0) {
+      throw new Error(`${file}: ${locale}.author.name is not a name`);
+    }
+    return [locale, author.name];
+  })
+);
 
 // The region a date is written in, for each locale. The identity names it the
 // way Open Graph does ('tr_TR'), and Intl takes the same with a hyphen.
@@ -69,7 +74,7 @@ const INTL_LOCALE = Object.fromEntries(
   LOCALES.map((locale) => {
     const { file, locale: region } = readIdentity(ROOT, site, locale);
     if (typeof region !== 'string' || !/^[a-z]{2,3}_[A-Z]{2}$/.test(region)) {
-      throw new Error(`${file}: locale is not a language and a region ('tr_TR')`);
+      throw new Error(`${file}: ${locale}.locale is not a language and a region ('tr_TR')`);
     }
     return [locale, region.replace('_', '-')];
   })
@@ -110,7 +115,7 @@ function valuesFor(meta, locale) {
   return {
     title: seo.title ?? '',
     description: seo.description ?? '',
-    author: meta.author ?? OWNER,
+    author: meta.author ?? OWNER[locale],
     date: formatDate(meta.kv?.createdAt ?? '', locale),
     tags: formatTags(seo.tags),
   };

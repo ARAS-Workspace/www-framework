@@ -109,23 +109,28 @@ function createPost(slug) {
   const site = readSite(ROOT);
   const { locales } = site;
 
+  // What a post holds for each language of the site: a seo block in
+  // meta.json and a body file, index.<locale>.mdx.
+  const blocks = locales.map((locale) => `seo.${locale}`).join(' / ');
+  const bodies = locales.map((locale) => fileIn('index', locale, 'mdx'));
+
+  // The template is copied as it stands, and the build reads none of it:
+  // one that lacks a body would begin a post the build then stops on.
+  const lacking = bodies.filter((body) => !existsSync(path.join(TEMPLATE_DIR, body)));
+  if (lacking.length > 0) die(`src/pages/blog/_template holds no ${listed(lacking)}: the template has a body for every language of the site`);
+
   mkdirSync(POSTS_DIR, { recursive: true });
   cpSync(TEMPLATE_DIR, dir, { recursive: true });
 
   stampMeta(dir, { createdAt: stamp, updatedAt: stamp });
-
-  // What a post holds for each language of the site: a seo block in
-  // meta.json and a body file, index.mdx in the source language and
-  // index.<locale>.mdx in any other.
-  const blocks = locales.map((locale) => `seo.${locale}`).join(' / ');
-  const bodies = locales.map((locale) => fileIn(site, 'index', locale, 'mdx'));
 
   log(`created '${slug}' → src/pages/blog/posts/${slug}/`);
   log('');
   log('Next:');
   log(`  1. fill in meta.json  → ${blocks} titles + descriptions, tags`);
   log(`  2. write ${listed(bodies)}`);
-  log(`  3. npm run dev        → https://localhost:5173${addressIn(site.sourceLocale, `/blog/${slug}`)}`);
+  // The post's address under the language an address without one is sent to.
+  log(`  3. npm run dev        → https://localhost:5173${addressIn(site.defaultLocale, `/blog/${slug}`)}`);
   log('  4. npm run generate-llms && commit   (cover is built by prod, not committed)');
 }
 

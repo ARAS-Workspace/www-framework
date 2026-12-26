@@ -23,17 +23,26 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { transformMdx } from './transform.js';
 import { loadTemplate } from './config.js';
-import { log, rel } from './formatters.js';
+import { rel } from './formatters.js';
 
 /**
- * Options for a single generation.
+ * Options for a generation.
  * @typedef {object} GenerateOptions
  * @property {boolean} header  Prepend the template header + coordinates (default true).
+ */
+
+/**
+ * A text the builder wrote.
+ * @typedef {object} Written
+ * @property {string} input      The body it was written from.
+ * @property {string} output     The text, beside its body.
+ * @property {string} locale     The locale of both, as the body's name says it.
+ * @property {string[]} unknown  The components of the body that have no rule.
  */
 
 /**
@@ -41,16 +50,42 @@ import { log, rel } from './formatters.js';
  * @typedef {object} Coordinates
  * @property {string} route      Route, e.g. '/docs/architecture/bridge'.
  * @property {string} path       The address the page is served at in this file's locale, from the root of the site: the route under the locale's name.
- * @property {string} locale     This file's locale (from the output filename).
- * @property {string} altLocale  The other locale.
- * @property {string} altUrl     Full URL to the other-locale llms.txt.
+ * @property {string} locale     This file's locale (from the name of its body).
+ * @property {string} altLocale  The locale of the page's twin: another body its folder holds.
+ * @property {string} altUrl     Full URL to the llms.txt of that twin.
  * @property {string} site       The name the site is called by: its host without www.
  * @property {string} origin     The address the site is served at, with no slash at its end.
  * @property {(pathname: string) => string} linked  A path of the site as this text links to it: under the locale's name, unless it names a file.
+ * @property {string | null} title  The title of a post in this file's locale, from its meta.json. Null for a page that is no post, and for a post that gives none.
  */
 
 /** Where a site keeps the rules of the components only it has. */
 const SITE_RULES = 'src/local/llms/rules.ts';
+
+/**
+ * The body of a page in a locale is `index.<locale>.mdx`, and its text is
+ * written beside it as `llms.<locale>.txt`. The locale of a text is read from
+ * the name of its body, and from nowhere else.
+ */
+const BODY = /^index\.([^.]+)\.mdx$/;
+const bodyFile = (/** @type {string} */ locale) => `index.${locale}.mdx`;
+const textFile = (/** @type {string} */ locale) => `llms.${locale}.txt`;
+
+/**
+ * The locales a page folder holds a body in, by name. A body named without a
+ * locale (`index.mdx`) stops the run: no text would be written from it, and
+ * nothing would say so.
+ * @param {string} dir
+ * @returns {string[]}
+ */
+function bodiesOf(dir) {
+  const files = readdirSync(dir).filter((file) => /^index(\..*)?\.mdx$/.test(file));
+  const nameless = files.filter((file) => !BODY.test(file));
+  if (nameless.length > 0) {
+    throw new Error(`${nameless.map((file) => rel(path.join(dir, file))).join(', ')}: the body of a page is named index.<locale>.mdx`);
+  }
+  return files.map((file) => /** @type {RegExpMatchArray} */ (file.match(BODY))[1]).sort();
+}
 
 /**
  * The root of the site an input belongs to: the folder that holds its
@@ -83,48 +118,54 @@ async function loadSiteRules(root) {
   return rules;
 }
 
+/** A module of a site's own tools, by its path from the site's root. */
+const fromSite = (/** @type {string} */ root, /** @type {string} */ file) => import(pathToFileURL(path.join(root, file)).href);
+
 /**
  * Derive coordinates by matching the input's directory to a route via the www
  * router (lib/route-sources.js), resolved from the input's own `…/www` root.
- * Returns null when the input is not a mapped www page — the caller then omits
- * the coordinate line. The tool is intentionally coupled to www: the name of
- * the site in the notice, the address and the locales of the alternate link
- * are the site's too, read with the reader its build tools use (lib/site.js).
+ * Returns null when the input stands in no site: under no `src/pages`, or
+ * under one that has no router beside it — the caller then omits the
+ * coordinate line. In a site the coordinates are not left out: routes that
+ * cannot be read stop the run, and so does a body whose folder is no page
+ * of the router. The tool is intentionally coupled to www: the name of the
+ * site in the notice and the address of the alternate link are the site's
+ * too, read with the reader its build tools use (lib/site.js). The locale
+ * of that link is not asked of the site: the page's twin is another body of
+ * its own folder, the first by name, held like every body to a language the
+ * builder has a template for.
  *
  * @param {string | null} wwwRoot
  * @param {string} input
- * @param {string} output
+ * @param {string} locale  The locale of the input, as its name says it.
  * @returns {Promise<Coordinates | null>}
  */
-async function resolveCoordinates(wwwRoot, input, output) {
+async function resolveCoordinates(wwwRoot, input, locale) {
   if (!wwwRoot) return null; // not under www/src/pages
+  const router = path.join(wwwRoot, 'src/router/index.tsx');
+  if (!existsSync(router)) return null; // a src/pages with no router: no site
   const inputDir = path.dirname(path.resolve(input));
-  /** A module of the site's own tools, by its path from the site's root. */
-  const fromSite = (/** @type {string} */ file) =>
-    import(pathToFileURL(path.join(wwwRoot, file)).href);
 
-  let route;
-  try {
-    const { buildRouteMap } = await fromSite('tools/scripts/lib/route-sources.js');
-    // Both the `@pages` and the `@shared` alias are resolved against src/.
-    const map = buildRouteMap(
-      path.join(wwwRoot, 'src/router/index.tsx'),
-      path.join(wwwRoot, 'src'),
-    );
-    route = [...map].find(([, dir]) => path.resolve(dir) === inputDir)?.[0];
-  } catch {
-    return null; // route-sources unavailable → skip coordinates
-  }
-  if (!route) return null;
+  const { buildRoutePages } = await fromSite(wwwRoot, 'tools/scripts/lib/route-sources.js');
+  // Both the `@pages` and the `@shared` alias are resolved against src/.
+  const pages = buildRoutePages(router, path.join(wwwRoot, 'src'));
+  const [route, page] = [...pages].find(([, held]) => path.resolve(held.content) === inputDir) ?? [];
+  if (!route) throw new Error(`${rel(input)} is the body of no page the router knows`);
 
   // A page with a route is a page of the site. What the site's reader cannot
   // give stops the run: it does not drop the coordinate line.
-  const { addressIn, linkedIn, readSite, siteHost } = await fromSite('tools/scripts/lib/site.js');
+  const { addressIn, linkedIn, readSite, siteHost } = await fromSite(wwwRoot, 'tools/scripts/lib/site.js');
   const site = readSite(wwwRoot);
   const origin = site.url.replace(/\/$/, '');
-  const locale = path.basename(output, '.txt'); // en.txt → en
-  const altLocale = site.locales.find((l) => l !== locale) ?? '';
+  const altLocale = bodiesOf(inputDir).find((l) => l !== locale);
+  if (!altLocale) throw new Error(`${rel(input)}: its folder holds no body in another locale, and the notice names the text's twin`);
+  // The twin is held to a language the builder writes in, as every body is.
+  loadTemplate(altLocale, rel(path.join(inputDir, bodyFile(altLocale))));
   const altUrl = `${origin}${addressIn(altLocale, route)}/llms.txt`;
+  // A post is one of many folders a single page of the router draws: its
+  // content stands in a folder that is not the page's own. A page of its own
+  // folder is no post, whatever else that folder holds.
+  const post = path.dirname(path.resolve(page.component)) !== inputDir;
   return {
     route,
     path: addressIn(locale, route),
@@ -134,7 +175,42 @@ async function resolveCoordinates(wwwRoot, input, output) {
     site: siteHost(site).name,
     origin,
     linked: (pathname) => linkedIn(locale, pathname),
+    title: post ? postTitle(inputDir, locale) : null,
   };
+}
+
+/**
+ * The title a post gives itself in a locale: `seo.<locale>.title` of the
+ * meta.json in its folder. Null for a post that gives none.
+ * @param {string} dir
+ * @param {string} locale
+ * @returns {string | null}
+ */
+function postTitle(dir, locale) {
+  const meta = JSON.parse(readFileSync(path.join(dir, 'meta.json'), 'utf8'));
+  return meta.seo?.[locale]?.title || null;
+}
+
+/**
+ * Insert a post's title as an H1 into its text.
+ *
+ * The builder works from the MDX body, which starts at `##` (the post's H1
+ * comes from meta.json, not the body), so the text would otherwise carry no
+ * title and no top-level heading — failing the llms.txt "at least one H1"
+ * rule and leaving the post untitled inside llms-full. This places
+ * `# <title>` right after the `**path:**` line, matching the hand-written
+ * home llms layout. An H1 the body opens with is replaced by it, and a text
+ * with no path line is left as it is: there is nothing to anchor to.
+ *
+ * Only a post is given one. A page says its title in its own body, and a
+ * meta.json beside it does not make it a post.
+ *
+ * @param {string} text
+ * @param {string} title
+ * @returns {string}
+ */
+function withTitle(text, title) {
+  return text.replace(/(\*\*path:\*\*[^\n]*\n)(?:\n# [^\n]*\n)?/, (_m, pathLine) => `${pathLine}\n# ${title}\n`);
 }
 
 /**
@@ -195,31 +271,35 @@ function fillTemplate(template, coords, body) {
 }
 
 /**
- * Transform one MDX file into agentic markdown and write it to `output`.
- * Parent directories are created as needed.
+ * Transform the body of a page into agentic markdown and write it beside the
+ * body: `index.<locale>.mdx` → `llms.<locale>.txt`.
  *
- * @param {string} input   Path to the source .mdx file.
- * @param {string} output  Path to write the generated .txt/.md file.
+ * @param {string} input  Path to the source body, `index.<locale>.mdx`.
  * @param {GenerateOptions} opts
- * @returns {Promise<void>}
+ * @returns {Promise<Written>}
  */
-export async function generate(input, output, opts) {
+export async function generate(input, opts) {
   if (!existsSync(input)) {
     throw new Error(`Input not found: ${input}`);
   }
+  // The language of the text is its body's (index.en.mdx): the notice
+  // template (template.en.md) and the sentences a rule writes of its own
+  // follow it. The template is read before anything else: a language the
+  // builder has none for stops here.
+  const locale = path.basename(input).match(BODY)?.[1];
+  if (!locale) throw new Error(`${rel(input)}: the body of a page is named index.<locale>.mdx`);
+  const template = loadTemplate(locale, rel(input));
+  const output = path.join(path.dirname(input), textFile(locale));
 
   const source = readFileSync(input, 'utf8');
   /** @type {string[]} */
   const unknown = [];
   const root = siteRoot(input);
-  const coords = await resolveCoordinates(root, input, output);
-  // The language of the text is the OUTPUT's (en.txt): the notice template
-  // (template.en.md) and the sentences a rule writes of its own follow it.
-  const outLocale = path.basename(output, '.txt');
+  const coords = await resolveCoordinates(root, input, locale);
   const written = transformMdx(source, {
     onUnknown: (t) => unknown.push(t),
     sourcePath: input,
-    locale: outLocale,
+    locale,
     route: coords?.route,
     address: coords?.path,
     origin: coords?.origin,
@@ -229,14 +309,44 @@ export async function generate(input, output, opts) {
 
   let out = body;
   if (opts.header) {
-    out = fillTemplate(loadTemplate(outLocale), coords, body).trimEnd() + '\n';
+    out = fillTemplate(template, coords, body).trimEnd() + '\n';
   }
+  if (coords?.title) out = withTitle(out, coords.title);
 
-  mkdirSync(path.dirname(path.resolve(output)), { recursive: true });
   writeFileSync(output, out, 'utf8');
+  return { input, output, locale, unknown: [...new Set(unknown)] };
+}
 
-  log.success(`${rel(input)} → ${rel(output)}`);
-  if (unknown.length) {
-    log.warn(`No rule for: ${[...new Set(unknown)].join(', ')} (used fallback directive)`);
+/**
+ * Write the texts of a whole site: every page the router knows
+ * (lib/route-sources.js, which gives a post its own route too), in the order
+ * of their routes, and in each page folder every body it holds. A page
+ * without a body is left alone, which is how a text written by hand
+ * survives: nothing is generated over it. Every body is held to a locale the
+ * builder has a template for before the first text is written, and the stop
+ * names the body that is not.
+ *
+ * @param {string} root  Absolute path to the site's root.
+ * @param {GenerateOptions} opts
+ * @returns {Promise<{ pages: Array<{ route: string, texts: Written[] }>, skipped: string[] }>}
+ *   The pages a text was written for, and the routes of the pages without a body.
+ */
+export async function generateSite(root, opts) {
+  const router = path.join(root, 'src/router/index.tsx');
+  if (!existsSync(router)) throw new Error(`${rel(router)} is not there: the builder stands in no site, and was given no body`);
+  const { buildRouteMap } = await fromSite(root, 'tools/scripts/lib/route-sources.js');
+  const routes = [...buildRouteMap(router, path.join(root, 'src'))].sort((a, b) => a[0].localeCompare(b[0]));
+
+  const found = routes.map(([route, dir]) => ({ route, dir, locales: bodiesOf(dir) }));
+  for (const { dir, locales } of found) {
+    for (const locale of locales) loadTemplate(locale, rel(path.join(dir, bodyFile(locale))));
   }
+
+  const pages = [];
+  for (const { route, dir, locales } of found.filter((page) => page.locales.length > 0)) {
+    const texts = [];
+    for (const locale of locales) texts.push(await generate(path.join(dir, bodyFile(locale)), opts));
+    pages.push({ route, texts });
+  }
+  return { pages, skipped: found.filter((page) => page.locales.length === 0).map((page) => page.route) };
 }

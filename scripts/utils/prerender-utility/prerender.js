@@ -3,9 +3,9 @@
 /**
  * SSG Pre-Rendering Pipeline
  *
- * One document for each page, locale and theme: index[.theme][.locale].html,
- * the source locale's named without it. Each is rendered from the address it
- * is served at, the page's route under the locale's name.
+ * One document for each page, locale and theme: index.<theme>.<locale>.html,
+ * every one named with both. Each is rendered from the address it is served
+ * at, the page's route under the locale's name.
  *
  * The documents are React's own server render of the application
  * (base/entry/entry-server.tsx, built by `npm run build:server`), set into the shell
@@ -18,16 +18,20 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { dirname, join, relative, sep } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
+import { runInNewContext } from 'vm';
 import yaml from 'js-yaml';
 import { loadEnv } from 'vite';
 import { contentSecurityPolicy, NONCE_PLACEHOLDER, PERMISSIONS_POLICY } from '../../lib/csp.js';
 import { buildRouteList, buildRoutePages } from '../../lib/route-sources.js';
-import { addressIn, fileIn, isFilePath, readSite, SITE_FILE } from '../../lib/site.js';
+import { addressIn, documentFile, fileIn, isFilePath, readSite, SITE_FILE } from '../../lib/site.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const PROJECT_ROOT = join(__dirname, '..', '..', '..', '..');
 const DIST_DIR = join(PROJECT_ROOT, 'dist');
+// The shell of the client build: the document every page is set into. It is
+// no document of the site, and the build does not leave it in dist/.
+const SHELL_PATH = join(DIST_DIR, 'index.html');
 const CONFIG_PATH = join(__dirname, 'config.yaml');
 const ROUTER_PATH = join(PROJECT_ROOT, 'src/router/index.tsx');
 const SRC_ROOT = join(PROJECT_ROOT, 'src');
@@ -40,7 +44,6 @@ const MANIFEST_DIR = join(DIST_DIR, '.vite');
  * @typedef {Object} Config
  * @property {string} production_url
  * @property {string} default_locale  Where an address that names no locale is sent.
- * @property {string} source_locale  The locale a file is named without.
  * @property {string} default_theme
  * @property {string[]} locales
  * @property {string[]} themes
@@ -99,14 +102,18 @@ function loadConfig() {
   }
   const dotted = routes.filter((route) => isFilePath(route));
   if (dotted.length > 0) throw new Error(`the router names ${dotted.join(', ')}: a route that ends in an extension is read as a file`);
+  // The not-found page is rendered like a route, into the folder of its own
+  // address, and each theme has a document of its own. A not-found route
+  // that is a route of the site, and one name for both themes, would each
+  // have two documents written to one file.
+  if (routes.includes(own.not_found_route)) throw new Error(`config.yaml: not_found_route is ${own.not_found_route}, which is a route of the site`);
+  if (site.themes.light === site.themes.dark) throw new Error(`${SITE_FILE}: themes names ${site.themes.light} for the light theme and for the dark one`);
 
   return {
     production_url: site.url,
     locales: site.locales,
     default_locale: site.defaultLocale,
-    source_locale: site.sourceLocale,
-    // The light theme is the one a first visit gets, and the one a document
-    // is named without.
+    // The light theme is the one a first visit gets.
     themes: [site.themes.light, site.themes.dark],
     default_theme: site.themes.light,
     not_found_route: own.not_found_route,
@@ -157,24 +164,28 @@ function collectPageFiles(config) {
     const page = pages.get(route);
     if (!page) throw new Error(`The router has no page for ${route}`);
 
-    // A page written in MDX has a body in every locale: its address under a
-    // locale serves that body or nothing, and no page is drawn from another
-    // language's.
-    const bodies = config.locales.map((locale) => join(page.content, fileIn({ sourceLocale: config.source_locale }, 'index', locale, 'mdx')));
+    // A page written in MDX has a body in every locale (index.<locale>.mdx):
+    // its address under a locale serves that body or nothing, and no page is
+    // drawn from another language's.
+    const bodies = config.locales.map((locale) => join(page.content, fileIn('index', locale, 'mdx')));
     const written = bodies.filter((file) => existsSync(file));
     if (written.length > 0 && written.length < bodies.length) {
       const lacking = bodies.filter((file) => !existsSync(file)).map((file) => relative(PROJECT_ROOT, file).split(sep).join('/'));
       throw new Error(`${route} is not written in every language of the site: ${lacking.join(', ')} is not there`);
     }
 
-    // A page that keeps what it says of itself beside its body (a post's
-    // meta.json) says it in every locale too: its title is drawn from there
-    // in the language of the document, and from no other.
+    // A page that keeps what it says of itself in a meta.json (a page's, a
+    // post's) says it in every locale: its title and its description are
+    // drawn from there in the language of the document. A title that is not
+    // there would be drawn as the site's own, and a description too.
     const said = join(page.content, 'meta.json');
     if (existsSync(said)) {
       const { seo } = JSON.parse(readFileSync(said, 'utf8'));
-      const untitled = config.locales.filter((locale) => typeof seo?.[locale]?.title !== 'string' || seo[locale].title.trim() === '');
-      if (untitled.length > 0) throw new Error(`${route}: ${relative(PROJECT_ROOT, said).split(sep).join('/')} gives no title in ${untitled.join(', ')}`);
+      const text = (/** @type {unknown} */ value) => typeof value === 'string' && value.trim() !== '';
+      for (const what of ['title', 'description']) {
+        const unsaid = config.locales.filter((locale) => !text(seo?.[locale]?.[what]));
+        if (unsaid.length > 0) throw new Error(`${route}: ${relative(PROJECT_ROOT, said).split(sep).join('/')} gives no ${what} in ${unsaid.join(', ')}`);
+      }
     }
 
     for (const [at, locale] of config.locales.entries()) {
@@ -245,6 +256,19 @@ const SHELL = {
 };
 
 /**
+ * The file a page's document is written to, in one locale and one theme: in
+ * the folder of its route under dist/, by the name every document carries
+ * (lib/site.js).
+ * @param {string} route
+ * @param {string} locale
+ * @param {string} theme
+ * @returns {string}
+ */
+function documentPath(route, locale, theme) {
+  return join(DIST_DIR, route.replace(/^\//, ''), documentFile(theme, locale));
+}
+
+/**
  * Render a single route with locale and theme. Writes nothing: the document
  * goes back to prerenderAll, which writes every document after the last
  * render.
@@ -259,10 +283,7 @@ const SHELL = {
  * @returns {Promise<RenderedDocument | null>} null when the render failed
  */
 async function prerenderRoute(render, shell, files, fonts, route, locale, theme, config) {
-  // Filename pattern: index[.theme][.locale].html
-  const outputFile = route === '/' ? 'index' : `${route.replace(/^\//, '')}/index`;
-  const themeSuffix = theme === config.default_theme ? '' : `.${theme}`;
-  const outputPath = join(DIST_DIR, fileIn({ sourceLocale: config.source_locale }, `${outputFile}${themeSuffix}`, locale, 'html'));
+  const outputPath = documentPath(route, locale, theme);
 
   const label = `${route} [${locale}] [${theme}]`;
   log.info(`Rendering ${label}`);
@@ -327,7 +348,10 @@ async function prerenderRoute(render, shell, files, fonts, route, locale, theme,
  * @returns {Promise<RenderedDocument[]>} The documents that were rendered and written
  */
 async function prerenderAll(config) {
-  const shell = readFileSync(join(DIST_DIR, 'index.html'), 'utf8');
+  // A prerender takes the shell out of dist/ when it has written its
+  // documents, so a second one without a build in between finds none.
+  if (!existsSync(SHELL_PATH)) throw new Error('dist/index.html is not the shell of the client build (the file is not there). Run npm run build first');
+  const shell = readFileSync(SHELL_PATH, 'utf8');
   for (const [name, part] of Object.entries(SHELL)) {
     if ((shell.match(new RegExp(part.source, 'g')) ?? []).length !== 1) {
       throw new Error(`dist/index.html is not the shell of the client build (its ${name} part is not there once). Run npm run build first`);
@@ -343,15 +367,6 @@ async function prerenderAll(config) {
   const unplaced = scripts.filter((tag) => !tag.includes(` nonce="${NONCE_PLACEHOLDER}"`));
   if (scripts.length === 0 || unplaced.length > 0) throw new Error(`dist/index.html: ${unplaced.length || 'no'} script(s) of the client build carry no nonce placeholder: the build did not write it (html.cspNonce)`);
 
-  const files = collectPageFiles(config);
-  const fonts = fontLinks(config);
-  // The manifest is the build's own record, not a file of the site.
-  rmSync(MANIFEST_DIR, { recursive: true, force: true });
-
-  const { render } = await import(pathToFileURL(SERVER_ENTRY).href);
-
-  log.info(`Pre-rendering ${config.routes.length} routes and the not-found page × ${config.locales.length} locales × ${config.themes.length} themes`);
-
   /** @type {Array<{ route: string, locale: string, theme: string }>} */
   const tasks = [];
   // The not-found page is rendered like a route, from an address that names
@@ -366,45 +381,127 @@ async function prerenderAll(config) {
     }
   }
 
+  // Each document has a file of its own. Two that were written to one file
+  // would leave one of them in dist/, and the count of renders at the end of
+  // the run would still agree. It is asked here, before a document is
+  // rendered and before the build's manifest is removed.
+  const taken = new Map();
+  for (const { route, locale, theme } of tasks) {
+    const file = relative(PROJECT_ROOT, documentPath(route, locale, theme)).split(sep).join('/');
+    const label = `${route} [${locale}] [${theme}]`;
+    if (taken.has(file)) throw new Error(`${taken.get(file)} and ${label} would both be written to ${file}`);
+    taken.set(file, label);
+  }
+
+  const files = collectPageFiles(config);
+  const fonts = fontLinks(config);
+  // The manifest is the build's own record, not a file of the site.
+  rmSync(MANIFEST_DIR, { recursive: true, force: true });
+
+  const { render } = await import(pathToFileURL(SERVER_ENTRY).href);
+
+  log.info(`Pre-rendering ${config.routes.length} routes and the not-found page × ${config.locales.length} locales × ${config.themes.length} themes`);
+
   const results = [];
   for (const { route, locale, theme } of tasks) {
     results.push(await prerenderRoute(render, shell, files, fonts, route, locale, theme, config));
   }
 
-  // Written after the last render. The home document takes the shell's place
-  // in dist/, and the shell was read before any document existed.
+  // Written after the last render. The shell goes with the documents, also
+  // when one of them cannot be written: no document has its name, and the
+  // asset store would answer every file it does not hold with an index.html
+  // at the root of dist/, under a 200.
   const rendered = results.filter((result) => result !== null);
-  for (const { outputPath, html } of rendered) {
-    const outputDir = dirname(outputPath);
-    if (!existsSync(outputDir)) mkdirSync(outputDir, { recursive: true });
-    writeFileSync(outputPath, html, 'utf-8');
+  try {
+    for (const { outputPath, html } of rendered) {
+      const outputDir = dirname(outputPath);
+      if (!existsSync(outputDir)) mkdirSync(outputDir, { recursive: true });
+      writeFileSync(outputPath, html, 'utf-8');
+    }
+  } finally {
+    rmSync(SHELL_PATH);
   }
 
   return rendered;
 }
 
+// A place of the worker's template, by its name: where the build writes one
+// of its values in.
+const WORKER_PLACE = /__[A-Z][A-Z_]*__/g;
+
 /**
- * Generate the edge worker from its template (_worker.js beside this file),
- * with what the build knows of the site written in
+ * The naming function as the worker is given it: its source text, since the
+ * worker imports nothing. The text is run on its own first, with nothing of
+ * the module it stands in, and has to name every document of the site as the
+ * function does. A text that reads something of its module would be written
+ * into the worker all the same, and fail there on every request.
  * @param {Config} config
+ * @returns {string}
+ */
+function documentFileText(config) {
+  const text = documentFile.toString();
+  for (const theme of config.themes) {
+    for (const locale of config.locales) {
+      const name = documentFile(theme, locale);
+      let apart;
+      try {
+        apart = runInNewContext(`(${text})`)(theme, locale);
+      } catch (error) {
+        throw new Error(`lib/site.js: documentFile does not run from its text alone (${error.message}): the worker is given that text and nothing else of the module`);
+      }
+      if (apart !== name) throw new Error(`lib/site.js: documentFile names ${name} in ${theme} and ${locale}, and its text alone names ${apart}: the worker would ask for another file than the build wrote`);
+    }
+  }
+  return text;
+}
+
+/**
+ * The edge worker's code, from its template (_worker.js beside this file)
+ * with what the build knows of the site written in. Each value has one place
+ * in the template, by its name, and the place is a declaration on a line of
+ * its own: `const NAME = __PLACE__;`. The template is held to that before a
+ * value is written: a value with no place, a name that stands twice, a place
+ * outside such a line (in a comment, say) and a place the build has no value
+ * for each stop the build. The worker would run without something the build
+ * knows, or not start at all. The values are then written in one pass over
+ * the template, so nothing a value holds is read as a place. Nothing is
+ * written to dist/ here: the template is asked before the first render, and
+ * the worker is written after the documents.
+ * @param {Config} config
+ * @returns {string}
  */
 function generateWorker(config) {
   const workerTemplate = readFileSync(join(__dirname, '_worker.js'), 'utf-8');
-  const workerCode = workerTemplate
-    .replace('__LOCALES__', JSON.stringify(config.locales))
-    .replace('__DEFAULT_LOCALE__', `'${config.default_locale}'`)
-    .replace('__SOURCE_LOCALE__', `'${config.source_locale}'`)
-    .replace('__THEMES__', JSON.stringify(config.themes))
-    .replace('__DEFAULT_THEME__', `'${config.default_theme}'`)
-    .replace('__ROUTES__', JSON.stringify(config.routes))
-    .replace('__REDIRECTS__', JSON.stringify(config.redirects))
-    .replace('__NOT_FOUND_ROUTE__', `'${config.not_found_route}'`)
-    .replace('__CONTENT_SECURITY_POLICY__', () => JSON.stringify(config.content_security_policy))
-    .replace('__PERMISSIONS_POLICY__', () => JSON.stringify(PERMISSIONS_POLICY))
-    .replace('__NONCE_PLACEHOLDER__', () => JSON.stringify(NONCE_PLACEHOLDER));
+  /** @type {Record<string, string>} */
+  const values = {
+    __LOCALES__: JSON.stringify(config.locales),
+    __DEFAULT_LOCALE__: `'${config.default_locale}'`,
+    __THEMES__: JSON.stringify(config.themes),
+    __DEFAULT_THEME__: `'${config.default_theme}'`,
+    __ROUTES__: JSON.stringify(config.routes),
+    __REDIRECTS__: JSON.stringify(config.redirects),
+    __NOT_FOUND_ROUTE__: `'${config.not_found_route}'`,
+    __CONTENT_SECURITY_POLICY__: JSON.stringify(config.content_security_policy),
+    __PERMISSIONS_POLICY__: JSON.stringify(PERMISSIONS_POLICY),
+    __NONCE_PLACEHOLDER__: JSON.stringify(NONCE_PLACEHOLDER),
+    // The rule a document's file is named by, as the function stands in
+    // lib/site.js: the worker asks for a document by the name it was written under.
+    __DOCUMENT_FILE__: documentFileText(config),
+  };
 
-  writeFileSync(join(DIST_DIR, '_worker.js'), workerCode, 'utf-8');
-  log.info(`CF Worker built (locales: ${config.locales.join(', ')}, themes: ${config.themes.join(', ')}, routes: ${config.routes.length})`);
+  const named = workerTemplate.match(WORKER_PLACE) ?? [];
+  for (const place of Object.keys(values)) {
+    const times = named.filter((name) => name === place).length;
+    if (times === 0) throw new Error(`_worker.js has no place for ${place}: the build would leave that value out of the worker`);
+    if (times > 1) throw new Error(`_worker.js names ${place} ${times} times: a value has one place in the worker, and its name stands nowhere else, a comment included`);
+    if (!new RegExp(`^const [A-Za-z_$][\\w$]* = ${place};$`, 'm').test(workerTemplate)) {
+      throw new Error(`_worker.js names ${place} on a line that is not \`const NAME = ${place};\` alone: a value is written into a declaration of its own, and a comment is none`);
+    }
+  }
+  const unknown = [...new Set(named)].filter((place) => !Object.hasOwn(values, place));
+  if (unknown.length > 0) throw new Error(`_worker.js asks for ${unknown.join(', ')}: the build has no value of that name`);
+
+  return workerTemplate.replace(WORKER_PLACE, (place) => values[place]);
 }
 
 /**
@@ -482,8 +579,8 @@ async function main() {
     const config = loadConfig();
     log.info(`Config: ${config.routes.length} routes, ${config.locales.length} locales, ${config.themes.length} themes`);
 
-    // With no route the worker would hold an empty list and the home document
-    // would stay the shell of the client build: the build stops here.
+    // With no route the worker would hold an empty list and dist/ no
+    // document of a page: the build stops here.
     if (config.routes.length === 0) {
       log.error('The router names no route');
       return false;
@@ -499,6 +596,10 @@ async function main() {
       return false;
     }
 
+    // What is wrong with the worker's template, or with the name the worker
+    // asks a document by, is said before the first render.
+    const worker = generateWorker(config);
+
     // Pre-render all routes
     const documents = await prerenderAll(config);
     const successCount = documents.length;
@@ -506,7 +607,8 @@ async function main() {
 
     // The worker, the site map and robots.txt are part of the build like the
     // documents: one that cannot be written ends the run below.
-    generateWorker(config);
+    writeFileSync(join(DIST_DIR, '_worker.js'), worker, 'utf-8');
+    log.info(`CF Worker built (locales: ${config.locales.join(', ')}, themes: ${config.themes.join(', ')}, routes: ${config.routes.length})`);
     generateSitemap(config, documents);
     generateRobotsTxt(config);
 

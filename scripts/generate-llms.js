@@ -12,121 +12,72 @@
  */
 
 /**
- * Generate `llms/<locale>.txt` for every MDX-backed page, in every locale of
- * the site (lib/site.js), by running the agentic-data-builder over
- * the page's body in that locale: `index.mdx` in the source locale,
- * `index.<locale>.mdx` in any other.
+ * Generate `llms.<locale>.txt` for every MDX-backed page, beside the body it
+ * is written from (`index.<locale>.mdx`), in every locale the page is
+ * written in. The work is the agentic-data-builder's: it goes through the
+ * pages of the site and writes the text of every body it finds. This command
+ * is what the site and its CI call: it holds the pages to the languages of
+ * the site (lib/site.js) first, hands the run to the builder, and says what
+ * was written.
  *
  * Route → page directory comes from the router (lib/route-sources.js), which
  * also expands `/blog/:slug` into one entry per post — so posts are covered
  * without this script knowing anything about the blog.
  *
- * Pages with no MDX source are skipped, which is how a text written by hand in
- * a page's `llms/` folder survives: a home page drawn from data has no
- * `index.mdx`, and is therefore never overwritten (nor flagged by the CI
- * drift check, since nothing regenerates it).
+ * Pages with no MDX source are skipped, which is how a text written by hand
+ * beside a page survives: a home page drawn from data has no
+ * `index.<locale>.mdx`, and is therefore never overwritten (nor flagged by
+ * the CI drift check, since nothing regenerates it).
  *
  * The output is committed. `tools/scripts/build-llms.js` then copies it into dist/.
  *
  * Usage: npm run generate-llms
  */
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildRouteMap } from './lib/route-sources.js';
 import { fileIn, readSite } from './lib/site.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const TOOL = path.join(ROOT, 'tools/agentic-data-builder/bin/agentic-data-builder.js');
+const TOOL = path.join(ROOT, 'tools/agentic-data-builder/lib/generate.js');
 const log = (msg) => console.log(`[gen-llms] ${msg}`);
+const die = (msg) => {
+  console.error(`[gen-llms] ${msg}`);
+  process.exit(1);
+};
 
 const site = readSite(ROOT);
 
-/**
- * Source MDX → output file, per locale of the site. The body in the source
- * locale is the file with no locale in its name, as the prerender reads it.
- */
-const LOCALES = site.locales.map((locale) => ({
-  input: fileIn(site, 'index', locale, 'mdx'),
-  output: `llms/${locale}.txt`,
-  locale,
-}));
-
-/**
- * Insert the post's title as an H1 into its generated llms file.
- *
- * The builder works from the MDX body, which starts at `##` (the page's H1
- * comes from meta.json, not the body), so the generated llms would otherwise
- * carry no title and no top-level heading — failing the llms.txt "at least one
- * H1" rule and leaving the post untitled inside llms-full. This places
- * `# <title>` right after the `**path:**` line, matching the hand-written home
- * llms layout.
- *
- * Idempotent, and rewrites the heading if the title changed: the regex also
- * consumes an existing injected H1, so re-running never stacks duplicates.
- *
- * @param {string} outPath  The generated llms file.
- * @param {string} dir      The post directory (holds meta.json).
- * @param {string} locale   Which seo title to use. A post with none in it is left without a heading.
- */
-function injectTitle(outPath, dir, locale) {
-  const metaPath = path.join(dir, 'meta.json');
-  if (!existsSync(metaPath)) return; // MDX page without meta.json — leave as is
-  const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
-  const title = meta.seo?.[locale]?.title;
-  if (!title) return;
-
-  const text = readFileSync(outPath, 'utf8');
-  // Match the path line, plus any H1 already injected right after it.
-  const pathRe = /(\*\*path:\*\*[^\n]*\n)(?:\n# [^\n]*\n)?/;
-  if (!pathRe.test(text)) return; // no path line — nothing to anchor to
-  const out = text.replace(pathRe, (_m, pathLine) => `${pathLine}\n# ${title}\n`);
-  if (out !== text) writeFileSync(outPath, out, 'utf8');
-}
-
-if (!existsSync(TOOL)) {
-  console.error(`[gen-llms] tool not found: ${TOOL}`);
-  console.error('[gen-llms] run: npm --prefix tools/agentic-data-builder ci');
-  process.exit(1);
-}
-
-const routes = [
-  ...buildRouteMap(path.join(ROOT, 'src/router/index.tsx'), path.join(ROOT, 'src')),
-].sort((a, b) => a[0].localeCompare(b[0]));
-
-let generated = 0;
-let pages = 0;
-/** @type {string[]} */
-const skipped = [];
-/** @type {Set<string>} */
-const fallback = new Set();
-
-for (const [route, dir] of routes) {
-  let any = false;
-  for (const { input, output, locale } of LOCALES) {
-    const inPath = path.join(dir, input);
-    if (!existsSync(inPath)) continue;
-    const outPath = path.join(dir, output);
-    const stdout = execFileSync('node', [TOOL, inPath, outPath], {
-      encoding: 'utf8',
-    });
-    for (const match of stdout.matchAll(/No rule for: ([^\n(]+)/g)) {
-      for (const tag of match[1].split(',')) fallback.add(tag.trim());
-    }
-    injectTitle(outPath, dir, locale);
-    generated += 1;
-    any = true;
-  }
-  if (any) {
-    pages += 1;
-    log(route);
-  } else {
-    skipped.push(route);
+// A page written in MDX has a body in every language of the site, as the
+// prerender holds it too. The builder writes a text for each body it finds
+// and knows nothing of the site's languages: a page with a body in some of
+// them would get some of its texts again, and keep an older one beside them.
+// So the pages are read first, and nothing is generated for a site that has
+// such a page.
+const half = [];
+for (const [route, dir] of buildRouteMap(path.join(ROOT, 'src/router/index.tsx'), path.join(ROOT, 'src'))) {
+  const bodies = site.locales.map((locale) => path.join(dir, fileIn('index', locale, 'mdx')));
+  const lacking = bodies.filter((file) => !existsSync(file));
+  if (lacking.length > 0 && lacking.length < bodies.length) {
+    half.push(`${route} is not written in every language of the site: ${lacking.map((file) => path.relative(ROOT, file).split(path.sep).join('/')).join(', ')} is not there`);
   }
 }
+if (half.length > 0) die(half.join('\n[gen-llms] '));
 
-log(`Generated ${generated} file(s) across ${pages} page(s).`);
+if (!existsSync(TOOL)) die(`tool not found: ${TOOL}`);
+const { generateSite } = await import(pathToFileURL(TOOL).href).catch((error) => {
+  if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error;
+  return die(`${error.message}\n[gen-llms] run: npm --prefix tools/agentic-data-builder ci`);
+});
+
+const { pages, skipped } = await generateSite(ROOT, { header: true }).catch((error) => die(error.message));
+
+for (const { route } of pages) log(route);
+const texts = pages.flatMap((page) => page.texts);
+const fallback = new Set(texts.flatMap((text) => text.unknown));
+
+log(`Generated ${texts.length} file(s) across ${pages.length} page(s).`);
 if (fallback.size) log(`Components left on fallback: ${[...fallback].sort().join(', ')}`);
 if (skipped.length) log(`No MDX (hand-written or manual pages, skipped): ${skipped.join(', ')}`);

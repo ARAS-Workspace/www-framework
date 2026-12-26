@@ -9,7 +9,7 @@
  * option) any later version. See <https://www.gnu.org/licenses/>.
  */
 
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { SITE_DIRECTIVES } from './csp.js';
 
@@ -17,13 +17,14 @@ import { SITE_DIRECTIVES } from './csp.js';
 export const SITE_FILE = 'src/local/site.json';
 /** The file the languages of the shared modules stand in: a key of it is a language. */
 export const LANGUAGES_FILE = 'src/shared/i18n/languages.json';
+/** The file the site's SEO identity stands in, with a block for each language. */
+export const IDENTITY_FILE = 'src/local/seo/seo.json';
 
 /**
  * @typedef {Object} Site
  * @property {string} url  The address the site is served at.
  * @property {string[]} locales  The locales the site is served in: the languages of the shared modules, in the order their file names them.
  * @property {string} defaultLocale  The locale an address that names none is sent to. No page is served by it.
- * @property {string} sourceLocale  The locale of a file with no locale in its name: index.mdx and seo.json in the sources, index.html in the build.
  * @property {{ light: string, dark: string }} themes  The two themes. The light one is what a first visit gets.
  * @property {string} timeZone  The time zone the dates of the content are written in, by its name in the IANA database.
  * @property {string[]} unlistedRoutes  The routes of the site its site map leaves out. None where the file does not name the value.
@@ -107,7 +108,9 @@ function readLanguages(root) {
  * file is held to what the build tools take from it: a value that is missing
  * or of another kind stops the tool with the name of the value, before
  * anything is written with it. A list of locales in the site's file stops
- * the tool too: nothing would read that list.
+ * the tool too: nothing would read that list. A sourceLocale stops it as
+ * well: every file carries its language in its name, and no file is in a
+ * language by leaving it out.
  *
  * @param {string} root  Absolute path to the repository's root.
  * @returns {Site}
@@ -120,7 +123,7 @@ export function readSite(root) {
   if (!text(site.url) || !/^https?:\/\/[^/]/.test(site.url)) problems.push('url is not an address');
   if (site.locales !== undefined) problems.push(`locales is not read from this file: the site is served in the languages of ${LANGUAGES_FILE}`);
   if (!languages.includes(site.defaultLocale)) problems.push(`defaultLocale is not one of the languages of ${LANGUAGES_FILE}`);
-  if (!languages.includes(site.sourceLocale)) problems.push(`sourceLocale is not one of the languages of ${LANGUAGES_FILE}`);
+  if (site.sourceLocale !== undefined) problems.push('sourceLocale is not read from this file: every file carries its language in its name');
   if (!text(site.themes?.light) || !text(site.themes?.dark)) problems.push('themes does not name a light and a dark theme');
   if (!text(site.timeZone) || !knownZone(site.timeZone)) problems.push('timeZone is not a time zone the runtime knows');
   const unlistedRoutes = site.unlistedRoutes ?? [];
@@ -134,7 +137,6 @@ export function readSite(root) {
     url: site.url,
     locales: languages,
     defaultLocale: site.defaultLocale,
-    sourceLocale: site.sourceLocale,
     themes: site.themes,
     timeZone: site.timeZone,
     unlistedRoutes,
@@ -144,19 +146,34 @@ export function readSite(root) {
 }
 
 /**
- * The name of a file in one locale. The file of the source locale carries no
- * locale in its name (index.mdx, seo.json, index.html), the file of any other
- * carries it before the extension (index.en.mdx). Which locale an address
- * that names none is sent to has no part in it.
+ * The name of a file in one locale: the locale stands before the extension,
+ * in every locale (index.tr.mdx, index.en.mdx, llms.tr.txt). Which locale an
+ * address that names none is sent to has no part in it.
  *
- * @param {Pick<Site, 'sourceLocale'>} site
- * @param {string} stem  The name without a locale and an extension: 'index', 'seo', 'index.g90'.
+ * @param {string} stem  The name without a locale and an extension: 'index', 'llms'.
  * @param {string} locale
  * @param {string} extension  Without its dot.
  * @returns {string}
  */
-export function fileIn(site, stem, locale, extension) {
-  return `${stem}${locale === site.sourceLocale ? '' : `.${locale}`}.${extension}`;
+export function fileIn(stem, locale, extension) {
+  return `${stem}.${locale}.${extension}`;
+}
+
+/**
+ * The name of the file a page's document is written to, in one theme and one
+ * locale: index.white.tr.html, index.g90.en.html. Every document carries
+ * both, the one in the theme of a first visit too. The prerender writes the
+ * documents under this name, the worker asks the asset store for them by it,
+ * and the worker's contract suite names them with it. The build writes this
+ * function into the worker as it stands here, so it takes everything it
+ * needs as its arguments.
+ *
+ * @param {string} theme
+ * @param {string} locale
+ * @returns {string}
+ */
+export function documentFile(theme, locale) {
+  return `index.${theme}.${locale}.html`;
 }
 
 /**
@@ -201,9 +218,11 @@ export function linkedIn(locale, pathname) {
 }
 
 /**
- * The site's SEO identity in one locale, the file the application gives to
- * its SEO module: seo.json in the source locale, seo.<locale>.json in any
- * other. The path of the file comes with it, for the words of an error.
+ * The site's SEO identity in one locale: the block of that locale in the one
+ * file the application gives to its SEO module (seo.json), which holds a
+ * block for each language of the site. A language without its block stops
+ * the tool. The path of the file comes with the block, for the words of an
+ * error.
  *
  * @param {string} root  Absolute path to the repository's root.
  * @param {Site} site
@@ -211,8 +230,37 @@ export function linkedIn(locale, pathname) {
  * @returns {Record<string, any> & { file: string }}
  */
 export function readIdentity(root, site, locale) {
-  const file = `src/local/seo/${fileIn(site, 'seo', locale, 'json')}`;
-  return { file, ...JSON.parse(readFileSync(path.join(root, file), 'utf8')) };
+  const blocks = JSON.parse(readFileSync(path.join(root, IDENTITY_FILE), 'utf8'));
+  const held = (/** @type {string} */ name) => blocks?.[name] !== null && typeof blocks?.[name] === 'object' && !Array.isArray(blocks[name]);
+  const lacking = [...new Set([...site.locales, locale])].filter((name) => !held(name));
+  if (lacking.length > 0) throw new Error(`${IDENTITY_FILE}: holds no block for ${lacking.join(', ')}`);
+  return { file: IDENTITY_FILE, ...blocks[locale] };
+}
+
+/**
+ * The llms texts a page ships: the files llms.<locale>.txt of its folder,
+ * each by its locale. A page ships a text in every language of the site or
+ * in none: the worker serves a text under its language or not at all. A page
+ * that ships some of them stops the tool, and so does a text that names no
+ * language of the site (llms.txt, llms.xx.txt): the build would leave it
+ * out without a word. The build copies the texts from this reading, and the
+ * worker's contract suite asks it which pages have one.
+ *
+ * @param {string} root  Absolute path to the repository's root.
+ * @param {Site} site
+ * @param {string} dir  Absolute path to the page's folder.
+ * @returns {Record<string, string> | null}  Locale → absolute path of its text. Null for a page that ships none.
+ */
+export function readTexts(root, site, dir) {
+  const named = (/** @type {string} */ file) => path.relative(root, path.join(dir, file)).split(path.sep).join('/');
+  const found = readdirSync(dir).filter((file) => /^llms(\..*)?\.txt$/.test(file));
+  if (found.length === 0) return null;
+  const expected = site.locales.map((locale) => fileIn('llms', locale, 'txt'));
+  const unknown = found.filter((file) => !expected.includes(file));
+  if (unknown.length > 0) throw new Error(`${unknown.map(named).join(', ')}: a text is named llms.<language>.txt, for a language of ${LANGUAGES_FILE}`);
+  const lacking = expected.filter((file) => !found.includes(file));
+  if (lacking.length > 0) throw new Error(`a page ships its llms text in every language of the site or in none: ${lacking.map(named).join(', ')} is not there`);
+  return Object.fromEntries(site.locales.map((locale) => [locale, path.join(dir, fileIn('llms', locale, 'txt'))]));
 }
 
 /**

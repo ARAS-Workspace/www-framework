@@ -20,10 +20,14 @@
  * other file of the folder. A folder without a door that groups units is a
  * family. The shared modules (src/shared) take nothing of the site, and
  * from each other they take in one direction only. The site's own files
- * (src/local) take nothing of the pages. A text stands in a lang folder
- * beside the code that reads it, one file for each language.
+ * (src/local) take nothing of the pages. A text stands in a lang file
+ * (lang.<language>.json) beside the code that reads it, one file for each
+ * language. Whatever is written once for each language carries the language
+ * in its name, last before the extension: <name>.<language>.<extension>. A
+ * record of identity (a page's or a post's meta.json, the site's seo.json)
+ * is one file that holds a block for each language.
  *
- * Nine things are checked, each reported under its own name:
+ * Twelve things are checked, each reported under its own name:
  *
  *   1. the shared modules take nothing of the site, and the site nothing of
  *      its pages
@@ -31,15 +35,23 @@
  *   3. no unit stands inside a unit
  *   4. a door only exports
  *   5. a component taken from another folder stands in a unit
- *   6. a lang folder holds one file for each language, with the same keys
+ *   6. the lang files of a folder are one for each language, with the same
+ *      keys
  *   7. a folder with a capitalised name has a door
  *   8. no text is read out of a central bundle
  *   9. a shared module takes only from the steps below its own
+ *  10. a file named with a language stands once for each language
+ *  11. no name is a language alone, and none leaves the language out
+ *  12. a record of identity holds every language
+ *
+ * A rule that finds nothing to judge does not hold: a tree without a lang
+ * file fails the sixth check, and a tree without a file named with a
+ * language fails the tenth.
  *
  * What counts as a unit: a folder with a door under src/shared or src/local,
  * and any folder with a capitalised name. A page folder (src/pages/...) is
  * not one: its index.tsx is the page itself, called from the route table.
- * A page may still keep a lang folder of its own, and its components folder
+ * A page may still keep lang files of its own, and its components folder
  * follows the rule. The entry files and the router are outside the fifth
  * check.
  *
@@ -63,8 +75,11 @@
  * project path it cannot follow, one that is put together while the page
  * runs, or a code file of a kind it does not read (.js, .css and their
  * like), so that nothing is judged unseen. The files a glob takes are
- * judged one by one, as paths written out. The languages are not written
- * here: they are the keys of the language module's own file, languages.json.
+ * judged one by one, as paths written out, and a glob that takes no file
+ * fails. A call of import.meta.glob the check reads no pattern from fails
+ * too, as a path that is not written out: no call is passed by. The
+ * languages are not written here: they are the keys of the language
+ * module's own file, languages.json.
  *
  * Usage:
  *   npm run test:structure
@@ -88,6 +103,12 @@ const LANGUAGES_FROM = 'src/shared/i18n/languages.json';
 const ENTRIES = 'base/entry';
 /** The TypeScript settings every site extends. The aliases are read from them. */
 const SETTINGS = 'base/tsconfig.json';
+/** The site's record of identity: one block for each language. */
+const IDENTITY = 'src/local/seo/seo.json';
+/** The record of identity a page or a post keeps in its folder: under seo, one block for each language. */
+const RECORD = 'meta.json';
+/** The folder a post is started from. Its record holds the blocks, and their texts are written in the copy. */
+const TEMPLATE = 'src/pages/blog/_template';
 
 const RULES = {
   1: 'the shared modules take nothing of the site, and the site nothing of its pages',
@@ -95,10 +116,13 @@ const RULES = {
   3: 'no unit stands inside a unit',
   4: 'a door only exports',
   5: 'a component taken from another folder stands in a unit',
-  6: 'a lang folder holds one file for each language, with the same keys',
+  6: 'the lang files of a folder are one for each language, with the same keys',
   7: 'a folder with a capitalised name has a door',
   8: 'no text is read out of a central bundle',
   9: 'a shared module takes only from the steps below its own',
+  10: 'a file named with a language stands once for each language',
+  11: 'no name is a language alone, and none leaves the language out',
+  12: 'a record of identity holds every language',
 };
 const RULE_COUNT = Object.keys(RULES).length;
 
@@ -174,9 +198,12 @@ const TAKES_ON_A_LINE = [
 // What is loaded on demand: import('…'). Read in code only, since an MDX file
 // may write one in its prose.
 const TAKES_ON_DEMAND = /\bimport\(\s*['"]([^'"\n]+)['"]\s*\)/g;
-const GLOB_CALL = /\bimport\.meta\.glob\s*(?:<[^>]*>)?\(([^)]*)\)/g;
+// A call of import.meta.glob: the name, with a type argument or a bracket
+// after it. The name may be broken at its dots. It is read wherever it
+// stands, in a comment too.
+const GLOB_NAMED = /\bimport\s*\.\s*meta\s*\.\s*glob\s*(?=[<(])/g;
 // A path that is put together while the page runs cannot be followed.
-const NOT_WRITTEN_OUT = /\bimport\(\s*(?!['")])[^)]{0,40}|\bimport\.meta\.glob\s*(?:<[^>]*>)?\(\s*(?!['"[)])[^)]{0,40}/g;
+const NOT_WRITTEN_OUT = /\bimport\(\s*(?!['")])[^)]{0,40}/g;
 // Nor can one that is written out in part and joined with something else:
 // import('@local/' + name).
 const JOINED = /\bimport\(\s*['"][^'"\n]*['"]\s*[^)\s][^)]{0,40}/g;
@@ -207,14 +234,39 @@ function follow(importer, specifier) {
   return { target, file: tries.find((file) => FILE_SET.has(file)) ?? null };
 }
 
-/** The patterns a glob call is given: its quoted texts, up to the options that may follow them. */
+/**
+ * Where a glob call opens its bracket, read from the end of its name: the
+ * place after the bracket, or null where none stands. A type argument may
+ * come before the bracket. It may hold others inside it
+ * (Record<string, Array<string>>) and the arrow of a function type.
+ */
+function bracketAfter(text, from) {
+  let at = from;
+  if (text[at] === '<') {
+    let depth = 0;
+    for (; at < text.length; at += 1) {
+      if (text[at] === '<') depth += 1;
+      // The > of an arrow closes no type argument.
+      else if (text[at] === '>' && text[at - 1] !== '=') depth -= 1;
+      if (depth === 0) break;
+    }
+    at += 1;
+    while (/\s/.test(text[at] ?? '')) at += 1;
+  }
+  return text[at] === '(' ? at + 1 : null;
+}
+
+/**
+ * The patterns a glob call is given: its quoted texts, up to the options that
+ * may follow them or the bracket that closes the call.
+ */
 function patternsOf(args) {
   const patterns = [];
   let quote = null;
   let from = 0;
   for (let at = 0; at < args.length; at += 1) {
     const char = args[at];
-    if (quote === null && char === '{') break;
+    if (quote === null && (char === '{' || char === ')')) break;
     if (quote === null && (char === "'" || char === '"')) {
       quote = char;
       from = at + 1;
@@ -291,13 +343,30 @@ for (const importer of FILES) {
       LOST.push(`${importer} takes a path that is not written out: ${match[0].replace(/\s+/g, ' ').trim()}`);
     }
   }
-  for (const call of text.matchAll(GLOB_CALL)) {
-    for (const pattern of patternsOf(call[1])) {
+  for (const call of text.matchAll(GLOB_NAMED)) {
+    const bracket = bracketAfter(text, call.index + call[0].length);
+    const given = bracket === null ? '' : text.slice(bracket);
+    // Brackets with nothing between them take nothing: the name of the
+    // function, as a sentence writes it.
+    if (/^\s*\)/.test(given)) continue;
+    // What is given begins with a quoted text or a list of them. Anything
+    // else is a path put together while the page runs.
+    const patterns = /^\s*['"[]/.test(given) ? patternsOf(given) : [];
+    // A call is followed through its patterns. One that gives none would be
+    // judged by nothing, so it is said.
+    if (patterns.length === 0) LOST.push(`${importer} takes a path that is not written out: ${text.slice(call.index, call.index + 80).replace(/\s+/g, ' ').trim()}`);
+    for (const pattern of patterns) {
+      // A pattern that starts with ! takes files out of what the others reach.
+      if (pattern.startsWith('!')) continue;
       const followed = follow(importer, pattern);
+      const taken = followed === null ? null : globTest(followed.target);
+      const reached = taken === null ? [] : FILES.filter((file) => taken.test(file));
+      // A pattern that takes nothing gives the page an empty table and no
+      // error. One that names no path under src/ is such a pattern.
+      if (reached.length === 0) LOST.push(`${importer} takes ${pattern}, a glob that reaches no file under src/`);
       if (followed === null) continue;
       TAKES.push({ importer, specifier: pattern, glob: followed.target });
-      const taken = globTest(followed.target);
-      for (const file of FILES) if (taken.test(file)) REACHED.push({ importer, specifier: pattern, file });
+      for (const file of reached) REACHED.push({ importer, specifier: pattern, file });
     }
   }
 }
@@ -353,7 +422,7 @@ for (const take of [...TAKES, ...REACHED]) {
   found[5].add(`${take.importer} takes ${take.file}, which stands in no unit`);
 }
 
-// 6. A lang folder holds one file for each language, with the same keys.
+// 6. The lang files of a folder are one for each language, with the same keys.
 const leaves = (node, trail = []) =>
   node !== null && typeof node === 'object' && !Array.isArray(node)
     ? Object.entries(node).flatMap(([key, value]) => leaves(value, [...trail, key]))
@@ -384,36 +453,43 @@ try {
 }
 const tabled = named !== null && typeof named === 'object' && !Array.isArray(named);
 if (!tabled) found[6].add(`${LANGUAGES_FROM} cannot be read as a table of languages`);
-const LANGUAGES = tabled ? Object.keys(named).map((name) => `${name}.json`).sort() : [];
+const LANGUAGES = tabled ? Object.keys(named).sort() : [];
 if (tabled && LANGUAGES.length === 0) found[6].add(`${LANGUAGES_FROM} names no language`);
 if (tabled) {
   const said = Object.entries(named).map(([name, own]) => keysOf(`${LANGUAGES_FROM}: ${name}`, 'the entry itself', own));
   if (new Set(said).size > 1) found[6].add(`${LANGUAGES_FROM}: its languages do not hold the same keys`);
 }
-for (const dir of [...DIRS].filter((entry) => path.posix.basename(entry) === 'lang').sort()) {
-  const home = path.posix.dirname(dir);
-  if (!isUnit(home) && !isPage(home)) found[6].add(`${dir} stands in no unit and in no page`);
-  const names = namesIn(dir);
-  const nested = FILES.some((file) => file.startsWith(`${dir}/`) && path.posix.dirname(file) !== dir);
-  if (names.join(' ') !== LANGUAGES.join(' ') || nested) {
-    found[6].add(`${dir} holds ${names.join(', ') || 'no file'}, not one file for each of ${LANGUAGES.join(', ')}`);
+/**
+ * A file of texts, by its name: lang.<language>.json. A lang.json and a
+ * lang.<anything>.json are read as one too, so that a name the rule does not
+ * expect is said.
+ */
+const isLangFile = (file) => /^lang\.(?:.+\.)?json$/.test(path.posix.basename(file));
+const LANG_HOMES = [...new Set(FILES.filter(isLangFile).map((file) => path.posix.dirname(file)))].sort();
+if (LANG_HOMES.length === 0) found[6].add('no lang.<language>.json stands under src/: the rule has nothing to hold');
+for (const home of LANG_HOMES) {
+  if (!isUnit(home) && !isPage(home)) found[6].add(`the lang files of ${home} stand in no unit and in no page`);
+  const names = namesIn(home).filter(isLangFile);
+  const expected = LANGUAGES.map((language) => `lang.${language}.json`).sort();
+  if (names.join(' ') !== expected.join(' ')) {
+    found[6].add(`${home} holds ${names.join(', ')}, not one lang file for each of ${LANGUAGES.join(', ')}`);
   }
   const keys = {};
-  for (const name of names.filter((entry) => entry.endsWith('.json'))) {
+  for (const name of names) {
     let held;
     try {
-      held = JSON.parse(read(`${dir}/${name}`));
+      held = JSON.parse(read(`${home}/${name}`));
     } catch {
-      found[6].add(`${dir}/${name} is not JSON`);
+      found[6].add(`${home}/${name} is not JSON`);
       continue;
     }
-    keys[name] = keysOf(`${dir}/${name}`, 'the file itself', held);
+    keys[name] = keysOf(`${home}/${name}`, 'the file itself', held);
   }
-  if (new Set(Object.values(keys)).size > 1) found[6].add(`${dir}: its files do not hold the same keys`);
+  if (new Set(Object.values(keys)).size > 1) found[6].add(`${home}: its lang files do not hold the same keys`);
 }
 for (const take of [...TAKES, ...REACHED]) {
-  if (!take.file || path.posix.basename(path.posix.dirname(take.file)) !== 'lang') continue;
-  const home = path.posix.dirname(path.posix.dirname(take.file));
+  if (!take.file || !isLangFile(take.file)) continue;
+  const home = path.posix.dirname(take.file);
   if (path.posix.dirname(take.importer) !== home) found[6].add(`${take.importer} reads ${take.file} from outside ${home}`);
 }
 
@@ -463,6 +539,93 @@ for (const take of TAKES) {
   }
 }
 
+// 10. A file named with a language stands once for each language. The
+// language is a key of the language module's file and stands last before the
+// extension: index.tr.mdx, data.en.json, flag.tr.svg.
+/** Every name that carries a language, in its folder, with the languages it is written in. */
+const FAMILIES = new Map();
+for (const file of FILES) {
+  const parts = path.posix.basename(file).split('.');
+  if (parts.length < 3 || !LANGUAGES.includes(parts.at(-2))) continue;
+  const [dir, stem, ext] = [path.posix.dirname(file), parts.slice(0, -2).join('.'), parts.at(-1)];
+  const family = `${dir}/${stem}.<language>.${ext}`;
+  if (!FAMILIES.has(family)) FAMILIES.set(family, { dir, stem, ext, written: [] });
+  FAMILIES.get(family).written.push(parts.at(-2));
+}
+if (FAMILIES.size === 0) found[10].add('no file under src/ is named <name>.<language>.<extension>: the rule has nothing to hold');
+for (const { dir, stem, ext, written } of FAMILIES.values()) {
+  if (LANGUAGES.every((language) => written.includes(language))) continue;
+  const names = written.map((language) => `${stem}.${language}.${ext}`).join(', ');
+  found[10].add(`${dir} holds ${names}, not ${stem}.<language>.${ext} for each of ${LANGUAGES.join(', ')}`);
+}
+
+// 11. No name is a language alone, and none leaves the language out. A file
+// or a folder called by a language (lang/tr.json, data/faq/tr/) does not say
+// what it holds, and a file without a language beside the ones that carry
+// theirs (index.mdx beside index.en.mdx) says its own by leaving it out.
+for (const file of FILES) {
+  const name = path.posix.basename(file);
+  const ext = path.posix.extname(name);
+  const language = name.slice(0, name.length - ext.length);
+  if (LANGUAGES.includes(language)) found[11].add(`${file} is named by a language alone, not <name>.${language}${ext}`);
+}
+for (const dir of [...DIRS].sort()) {
+  const language = path.posix.basename(dir);
+  if (LANGUAGES.includes(language)) found[11].add(`${dir} is a folder named by a language: a file carries it, as <name>.${language}.<extension>`);
+}
+for (const { dir, stem, ext, written } of FAMILIES.values()) {
+  const bare = `${dir}/${stem}.${ext}`;
+  if (FILE_SET.has(bare)) found[11].add(`${bare} names no language and stands beside ${stem}.${written[0]}.${ext}`);
+}
+
+// 12. A record of identity holds every language. A page's or a post's
+// meta.json says a title and a description in each of them. The site's
+// seo.json holds a block for each, and the blocks hold the same keys.
+const isTable = (node) => node !== null && typeof node === 'object' && !Array.isArray(node);
+const isText = (value) => typeof value === 'string' && value.trim() !== '';
+/** What a record holds, or null when it cannot be read as a table. */
+function recordIn(file) {
+  let held;
+  try {
+    held = JSON.parse(read(file));
+  } catch {
+    held = null;
+  }
+  if (isTable(held)) return held;
+  found[12].add(`${file} cannot be read as a record`);
+  return null;
+}
+const RECORDS = FILES.filter((file) => file.startsWith(PAGES) && path.posix.basename(file) === RECORD);
+if (LANGUAGES.length === 0) found[12].add(`${LANGUAGES_FROM} names no language to hold a record to`);
+for (const file of RECORDS) {
+  const held = recordIn(file);
+  if (held === null) continue;
+  // A template is what a post starts from: it holds the keys, and the texts are written in the copy.
+  const template = path.posix.dirname(file) === TEMPLATE;
+  for (const language of LANGUAGES) {
+    const said = isTable(held.seo) ? held.seo[language] : undefined;
+    if (!isTable(said)) {
+      found[12].add(`${file} holds no seo block for ${language}`);
+      continue;
+    }
+    for (const key of ['title', 'description']) {
+      const there = template ? typeof said[key] === 'string' : isText(said[key]);
+      if (!there) found[12].add(`${file}: seo.${language} holds no ${key}`);
+    }
+  }
+}
+if (!FILE_SET.has(IDENTITY)) {
+  found[12].add(`${IDENTITY} is not there`);
+} else {
+  const held = recordIn(IDENTITY);
+  const said = [];
+  for (const language of held === null ? [] : LANGUAGES) {
+    if (isTable(held[language])) said.push(leaves(held[language]).map((leaf) => leaf.key).sort().join(' '));
+    else found[12].add(`${IDENTITY} holds no block for ${language}`);
+  }
+  if (new Set(said).size > 1) found[12].add(`${IDENTITY}: its blocks do not hold the same keys`);
+}
+
 // ── What is known, and the verdict ───────────────────────────────────────────
 
 const LIST = 'tools/scripts/test-structure/not-yet.json';
@@ -493,9 +656,10 @@ let differ = 0;
 let exceptions = 0;
 
 section('what is read');
-const languages = LANGUAGES.map((name) => name.replace(/\.json$/, '')).join(', ') || 'none';
+const languages = LANGUAGES.join(', ') || 'none';
 console.log(`  ${FILES.length} files under src/ and ${ENTRIES}/, ${TAKES.length} project paths taken, ${UNITS.length} units, languages: ${languages}`);
 console.log(`  ${MODULES.length} shared modules on ${STEPS.length} steps`);
+console.log(`  ${LANG_HOMES.length} folders with lang files, ${FAMILIES.size} names that carry a language, ${RECORDS.length} records of identity under ${PAGES}`);
 for (const line of [...LOST, ...unreadable]) console.log(`  ✗ ${line}`);
 if (LOST.length + unreadable.length > 0) differ += 1;
 

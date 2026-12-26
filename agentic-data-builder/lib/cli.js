@@ -25,14 +25,31 @@
  */
 // noinspection JSValidateTypes
 
+import path from 'node:path';
 import { Command } from 'commander';
-import { generate } from './generate.js';
+import { TOOL_ROOT } from './config.js';
+import { log, rel } from './formatters.js';
+import { generate, generateSite } from './generate.js';
 
 /**
- * Parse argv and run the single-file generator:
- *   agentic-data-builder [options] <input> <output>
+ * Say what was written, and which components of the body had no rule.
+ * @param {import('./generate.js').Written} text
+ */
+function report({ input, output, unknown }) {
+  log.success(`${rel(input)} → ${rel(output)}`);
+  if (unknown.length) {
+    log.warn(`No rule for: ${unknown.join(', ')} (used fallback directive)`);
+  }
+}
+
+/**
+ * Parse argv and run the generator:
+ *   agentic-data-builder [options] [input]
  *
- * Batch orchestration lives in the www prerender pipeline, not here.
+ * With the body of a page (`index.<locale>.mdx`) it writes that body's text
+ * beside it, as `llms.<locale>.txt`. With none it goes through the pages of
+ * the site it stands in (tools/agentic-data-builder under the site's root)
+ * and writes the text of every body it finds there.
  *
  * @param {string[]} argv
  * @returns {Promise<void>}
@@ -43,17 +60,24 @@ export async function run(argv) {
     .name('agentic-data-builder')
     .description('Generate LLM-friendly markdown from docs MDX sources')
     .version('1.0.0', '-v, --version')
-    .argument('<input>', 'Path to the source .mdx file')
-    .argument('<output>', 'Path to write the generated .txt/.md file')
+    .argument('[input]', 'Path to one index.<locale>.mdx; without it, every page of the site')
+    // Where a text is written is not asked: a second path would be left unread.
+    .allowExcessArguments(false)
     .option('--no-header', 'Do not prepend the bilingual template header')
     .action(
       /**
-       * @param {string} input
-       * @param {string} output
+       * @param {string | undefined} input
        * @param {{ header: boolean }} opts
        * @returns {Promise<void>}
        */
-      (input, output, opts) => generate(input, output, opts),
+      async (input, opts) => {
+        if (input !== undefined) {
+          report(await generate(input, opts));
+          return;
+        }
+        const { pages } = await generateSite(path.resolve(TOOL_ROOT, '../..'), opts);
+        for (const { texts } of pages) texts.forEach(report);
+      },
     );
 
   await program.parseAsync(argv);

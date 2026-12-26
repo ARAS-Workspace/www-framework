@@ -32,17 +32,29 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 /** Absolute path to the tool root (…/tools/agentic-data-builder). */
 export const TOOL_ROOT = path.resolve(__dirname, '..');
 
+/** Where the notice templates stand, from the tool root: one file for each language. */
+const TEMPLATES = 'templates';
+
 /**
- * Read the notice template for a locale (`template.<locale>.md`), so each
- * generated file opens in its own language — matching the hand-written
- * llms files. The templates beside this tool say which locales have one. A
- * locale without one gets an empty string, so `--no-header` and a missing
- * template behave the same: a text is not opened in another language.
+ * Read the notice template for a locale (`templates/template.<locale>.md`),
+ * so each generated file opens in its own language — matching the
+ * hand-written llms files. The templates are how the builder knows a
+ * language: a text is written in a language that has one, and a locale
+ * without one stops the run with the name of the template it lacks and of
+ * the body that asks for it. A template holds `{{content}}` exactly once,
+ * the place the body of a page is written into: one that holds it more or
+ * less often stops the run with its name.
  *
- * @param {string} [locale]
+ * @param {string} locale
+ * @param {string} body  The body that asks for it, as a stop names it.
  * @returns {string}
  */
-export function loadTemplate(locale) {
-  const file = path.join(TOOL_ROOT, `template.${locale}.md`);
-  return locale && existsSync(file) ? readFileSync(file, 'utf8') : '';
+export function loadTemplate(locale, body) {
+  const name = `${TEMPLATES}/template.${locale}.md`;
+  const file = path.join(TOOL_ROOT, name);
+  if (!existsSync(file)) throw new Error(`${body}: The builder has no ${name}: it writes no text in "${locale}"`);
+  const template = readFileSync(file, 'utf8');
+  const places = template.split('{{content}}').length - 1;
+  if (places !== 1) throw new Error(`${name} holds {{content}} ${places} times, not once: the body of a page is written into that one place`);
+  return template;
 }
