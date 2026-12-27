@@ -2,7 +2,8 @@
 // module's languages.json, the default one, the themes and the redirects from
 // src/local/site.json, the routes from the router, the not-found route from
 // config.yaml, the policies documents are sent with from lib/csp.js and the
-// site's own sources, and the name of a document's file from lib/site.js.
+// site's own sources, and the names of a document's file and of a text's
+// from lib/site.js.
 // noinspection JSUnresolvedVariable,JSUnresolvedReference
 
 const LOCALES = __LOCALES__;
@@ -18,6 +19,9 @@ const NONCE_PLACEHOLDER = __NONCE_PLACEHOLDER__;
 // The name of the file a document is written to, by its theme and its locale:
 // the function the prerender names the documents with, as it stands there.
 const documentFile = __DOCUMENT_FILE__;
+// The name of a file in one locale: the function the build names the llms
+// texts with, as it stands there.
+const fileIn = __FILE_IN__;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The site's edge worker. Every request flows through seven stages, in order:
@@ -44,7 +48,10 @@ const documentFile = __DOCUMENT_FILE__;
 // serves no page. It is sent on, for good, to the page in the site's default
 // language: that language decides where such an address leads and nothing
 // else. The parameter the language once stood in (?locale=) is read for this
-// alone: an address that carries it is sent on to the page it meant.
+// alone: an address that carries it is sent on to the page it meant. An llms
+// text once stood at the address of its file, which named the language after
+// the text (/llms-full/tr.txt). That address is sent on to the text as well.
+// The name a text's file has now is no address, as a document's is none.
 //
 // Every second spelling of an address is answered in one step, with the
 // address of the page as it is written everywhere: the language in lower
@@ -143,6 +150,27 @@ function readOldParameter(search) {
   const value = old[0].includes('=') ? read(old[0].slice(old[0].indexOf('=') + 1)) : null;
   const kept = pairs.filter((pair) => !named(pair) && pair !== '').join('&');
   return { asked: true, locale: LOCALES.find((name) => name === value) ?? null, rest: kept ? `?${kept}` : '' };
+}
+
+/**
+ * The address an llms text once stood at, that of its file: /llms-full/tr.txt,
+ * /company/llms/tr.txt. It named its language there, and stood under none.
+ * @param {string} pathname  An address that names no language at its start.
+ * @returns {{ locale: string, path: string } | null} The language, and the address of the text without it. Null for any other address
+ */
+function readOldFile(pathname) {
+  const [, text, name] = pathname.match(/^(.*\/llms(?:-full)?)\/([^/]+)\.txt$/) ?? [];
+  return LOCALES.includes(name) ? { locale: name, path: `${text}.txt` } : null;
+}
+
+/**
+ * Whether a path is that of a built llms text, by the name of its file.
+ * @param {string} pathname
+ * @returns {boolean}
+ */
+function isTextFile(pathname) {
+  const name = pathname.slice(pathname.lastIndexOf('/') + 1);
+  return LOCALES.some((locale) => name === fileIn('llms', locale, 'txt') || name === fileIn('llms-full', locale, 'txt'));
 }
 
 /**
@@ -301,18 +329,21 @@ async function notFound(env, url, request, locale, theme) {
 // ── Markdown lookup ──────────────────────────────────────────────────────────
 
 /**
- * Serve `<dir>/<locale>.txt` as markdown. A text is never served from the
+ * Serve an llms text as markdown, from its file in the language asked for
+ * (llms.tr.txt, in the folder of its page). A text is never served from the
  * file of another language. Returns null on a miss so each caller decides
  * what a miss means: an explicit `.txt` request 404s, a negotiated page
  * request falls through to HTML.
  * @param {{ ASSETS: { fetch: (input: string) => Promise<Response> } }} env
  * @param {URL} url
  * @param {string} locale  The language the address names.
- * @param {string} dir  Asset directory holding `<locale>.txt`, e.g. `/docs/api/llms`.
+ * @param {string} route  The page the text belongs to, '/' for a text of the whole site.
+ * @param {string} [stem]  The name of the text: 'llms', or 'llms-full' for every page in one file.
  * @returns {Promise<Response|null>}
  */
-async function tryServeMarkdown(env, url, locale, dir) {
-  const r = await env.ASSETS.fetch(new URL(`${dir}/${locale}.txt`, url.origin).toString());
+async function tryServeMarkdown(env, url, locale, route, stem = 'llms') {
+  const file = `${route === '/' ? '' : route}/${fileIn(stem, locale, 'txt')}`;
+  const r = await env.ASSETS.fetch(new URL(file, url.origin).toString());
   // A text the store does not hold is a 404 there. A hit is never HTML: a
   // store that answered a miss with a document (an index.html at the root
   // of dist/) would otherwise ship that document as markdown.
@@ -333,22 +364,26 @@ export default {
 
     // ── 0. The address ───────────────────────────────────────────────────────
     // Read once, up front; every stage below reads these and none reads the
-    // request for them again. `asked` is the language the request means: the
-    // one its path names, else the one of the old parameter, else the
+    // request for them again. `meant` is the language the address names: at
+    // its start, else in the old address of a text's file, else in the old
+    // parameter. `asked` is the language of the answer: that one, or the
     // default. `own` says the address is written as the site writes it (a
     // language in lower case, no old parameter, no slash at the end), so what
     // stands there is served and not sent on.
     const named = readLanguage(url.pathname);
+    const oldFile = named.locale === null ? readOldFile(url.pathname) : null;
     const old = readOldParameter(url.search);
-    const pathname = named.path;
-    const asked = named.locale ?? old.locale ?? DEFAULT_LOCALE;
+    const pathname = oldFile?.path ?? named.path;
+    const meant = named.locale ?? oldFile?.locale ?? old.locale;
+    const asked = meant ?? DEFAULT_LOCALE;
     const slashed = url.pathname.length > 1 && url.pathname.endsWith('/');
     const own = named.locale !== null && named.written && !old.asked && !slashed;
     const theme = detectTheme(request);
 
     // ── 1. llms endpoints ────────────────────────────────────────────────────
-    // `<name>.txt` maps to `<name>/<locale>.txt`: per-page files live at
-    // `<route>/llms/<locale>.txt`, the concatenated dump at `/llms-full/…`.
+    // The file of a text stands in the folder of its page and names its
+    // language (`<route>/llms.<locale>.txt`), and the whole site in one file
+    // stands at the root (`/llms-full.<locale>.txt`).
     // A text has the address of its page with /llms.txt after it, under the
     // language as the page is. The two texts of the whole site stand at the
     // root as well, where an agent looks for them first, in the default
@@ -360,18 +395,18 @@ export default {
       // Served where the address is written as the site writes it: under a
       // language, or at the root with nothing else in it.
       const written = pathname === whole;
-      const atRoot = named.locale === null && !old.asked && written;
-      const md = await tryServeMarkdown(env, url, asked, whole.replace(/\.txt$/, ''));
+      const atRoot = meant === null && !old.asked && written;
+      const md = await tryServeMarkdown(env, url, asked, '/', whole === '/llms.txt' ? 'llms' : 'llms-full');
       if (!md) return plainNotFound();
       if ((own && written) || atRoot) return md;
       // The old parameter with no language of the site in it names the root file.
-      return sendTo(`${named.locale !== null || old.locale !== null ? `/${asked}` : ''}${whole}${old.rest}`, 308);
+      return sendTo(`${meant !== null ? `/${asked}` : ''}${whole}${old.rest}`, 308);
     }
     if (pathname.endsWith('/llms.txt')) {
       const page = resolveRoute(pathname.replace(/\/llms\.txt$/, ''));
       if (!page) return plainNotFound();
       const route = 'redirect' in page ? page.redirect : page.route;
-      const md = await tryServeMarkdown(env, url, asked, route === '/' ? '/llms' : `${route}/llms`);
+      const md = await tryServeMarkdown(env, url, asked, route);
       if (!md) return plainNotFound();
       // Served where the address is written as the site writes it. Another
       // spelling of the page before /llms.txt is a second spelling of the text.
@@ -404,8 +439,11 @@ export default {
     // under a hashed .js URL as immutable for a year — the loader
     // MIME-rejected it on every later load (the white "Hata" page). A
     // 200/206/304 for a real file passes through untouched — revalidations
-    // and range requests must not be swallowed.
+    // and range requests must not be swallowed. The file of an llms text is
+    // not served as a file: the text has its address in stage 1, and one
+    // address alone.
     if (!resolved && url.pathname.includes('.') && !/\.html$/i.test(url.pathname)) {
+      if (isTextFile(url.pathname)) return plainNotFound();
       const res = await env.ASSETS.fetch(request);
       const isHtml = /text\/html/i.test(res.headers.get('content-type') || '');
       if (res.status >= 400 || isHtml) return plainNotFound();
@@ -428,10 +466,9 @@ export default {
     // An agent that asks for markdown gets this page's llms text at the same
     // URL. Browsers never send `text/markdown`, and a bare `*/*` is no
     // preference — HTML stays the page's primary representation. A route
-    // without llms/ falls through too: serving what we have beats a 406.
+    // without a text falls through too: serving what we have beats a 406.
     if ((request.headers.get('accept') || '').includes('text/markdown')) {
-      const dir = route === '/' ? '/llms' : `${route}/llms`;
-      const md = await tryServeMarkdown(env, url, locale, dir);
+      const md = await tryServeMarkdown(env, url, locale, route);
       if (md) return md;
     }
 

@@ -430,27 +430,26 @@ async function prerenderAll(config) {
 const WORKER_PLACE = /__[A-Z][A-Z_]*__/g;
 
 /**
- * The naming function as the worker is given it: its source text, since the
+ * A naming function as the worker is given it: its source text, since the
  * worker imports nothing. The text is run on its own first, with nothing of
- * the module it stands in, and has to name every document of the site as the
- * function does. A text that reads something of its module would be written
- * into the worker all the same, and fail there on every request.
- * @param {Config} config
+ * the module it stands in, and has to give every name the worker will ask for
+ * as the function does. A text that reads something of its module would be
+ * written into the worker all the same, and fail there on every request.
+ * @param {(...args: string[]) => string} naming  A function of lib/site.js.
+ * @param {string[][]} asked  What the worker calls it with, one list for each name.
  * @returns {string}
  */
-function documentFileText(config) {
-  const text = documentFile.toString();
-  for (const theme of config.themes) {
-    for (const locale of config.locales) {
-      const name = documentFile(theme, locale);
-      let apart;
-      try {
-        apart = runInNewContext(`(${text})`)(theme, locale);
-      } catch (error) {
-        throw new Error(`lib/site.js: documentFile does not run from its text alone (${error.message}): the worker is given that text and nothing else of the module`);
-      }
-      if (apart !== name) throw new Error(`lib/site.js: documentFile names ${name} in ${theme} and ${locale}, and its text alone names ${apart}: the worker would ask for another file than the build wrote`);
+function namingText(naming, asked) {
+  const text = naming.toString();
+  for (const args of asked) {
+    const name = naming(...args);
+    let apart;
+    try {
+      apart = runInNewContext(`(${text})`)(...args);
+    } catch (error) {
+      throw new Error(`lib/site.js: ${naming.name} does not run from its text alone (${error.message}): the worker is given that text and nothing else of the module`);
     }
+    if (apart !== name) throw new Error(`lib/site.js: ${naming.name} names ${name} for ${args.join(', ')}, and its text alone names ${apart}: the worker would ask for another file than the build wrote`);
   }
   return text;
 }
@@ -484,9 +483,11 @@ function generateWorker(config) {
     __CONTENT_SECURITY_POLICY__: JSON.stringify(config.content_security_policy),
     __PERMISSIONS_POLICY__: JSON.stringify(PERMISSIONS_POLICY),
     __NONCE_PLACEHOLDER__: JSON.stringify(NONCE_PLACEHOLDER),
-    // The rule a document's file is named by, as the function stands in
-    // lib/site.js: the worker asks for a document by the name it was written under.
-    __DOCUMENT_FILE__: documentFileText(config),
+    // The rules a document's file and a text's file are named by, as the
+    // functions stand in lib/site.js: the worker asks for a file by the name
+    // it was written under.
+    __DOCUMENT_FILE__: namingText(documentFile, config.themes.flatMap((theme) => config.locales.map((locale) => [theme, locale]))),
+    __FILE_IN__: namingText(fileIn, ['llms', 'llms-full'].flatMap((stem) => config.locales.map((locale) => [stem, locale, 'txt']))),
   };
 
   const named = workerTemplate.match(WORKER_PLACE) ?? [];

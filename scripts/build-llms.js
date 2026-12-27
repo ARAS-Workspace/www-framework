@@ -13,10 +13,12 @@
 
 /**
  * Copy each page's committed llms texts (`llms.<locale>.txt` in the page's
- * folder) into the built `dist/` output, as `<route>/llms/<locale>.txt`, then
- * concatenate those pages into `dist/llms-full/<locale>.txt` — so the CF
- * worker can serve both `/<locale>/…/llms.txt` and `/<locale>/llms-full.txt`
- * as static text. Runs after prerender in `npm run prod`. A page that ships a
+ * folder) into the built `dist/` output, under the same name in the folder of
+ * its route, then concatenate those pages into `dist/llms-full.<locale>.txt`
+ * — so the CF worker can serve both `/<locale>/…/llms.txt` and
+ * `/<locale>/llms-full.txt` as static text. The name of a file is no address:
+ * the worker asks for it by the same function that names it here (lib/site.js,
+ * fileIn). Runs after prerender in `npm run prod`. A page that ships a
  * text ships it in every language of the site: the worker serves a text under
  * its language or not at all. Which texts a page ships is read by the site's
  * reader (lib/site.js), which stops on a page that ships some of them and on
@@ -175,19 +177,18 @@ for (const locale of LOCALES) {
 }
 
 for (const { route, texts } of shipped) {
-  // route '/' → dist/llms/ ; '/blog/merhaba-dunya' → dist/blog/merhaba-dunya/llms/
-  const dest = path.join(DIST, route.replace(/^\//, ''), 'llms');
+  // route '/' → dist/ ; '/blog/merhaba-dunya' → dist/blog/merhaba-dunya/
+  const dest = path.join(DIST, route.replace(/^\//, ''));
   mkdirSync(dest, { recursive: true });
-  for (const locale of LOCALES) copyFileSync(texts[locale], path.join(dest, `${locale}.txt`));
+  for (const locale of LOCALES) copyFileSync(texts[locale], path.join(dest, fileIn('llms', locale, 'txt')));
 }
 
 log(`Copied ${shipped.length * LOCALES.length} file(s) across ${shipped.length} page(s).`);
 if (missing.length) log(`No llms text: ${missing.join(', ')}`);
 
 // llms-full — one file per locale, in the same route order as the copy pass
-const fullDir = path.join(DIST, 'llms-full');
-mkdirSync(fullDir, { recursive: true });
 for (const locale of LOCALES) {
-  writeFileSync(path.join(fullDir, `${locale}.txt`), full[locale], 'utf8');
-  log(`llms-full/${locale}.txt — ${sections[locale].length} page(s), ${(full[locale].length / 1024).toFixed(1)} KB`);
+  const name = fileIn('llms-full', locale, 'txt');
+  writeFileSync(path.join(DIST, name), full[locale], 'utf8');
+  log(`${name} — ${sections[locale].length} page(s), ${(full[locale].length / 1024).toFixed(1)} KB`);
 }

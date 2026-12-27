@@ -483,7 +483,9 @@ async function run() {
         expect(header(r, 'content-language') === locale, `/${locale}${name}: Content-Language ${header(r, 'content-language')}`);
         expect(header(r, 'cache-control') === 'no-cache', `/${locale}${name}: Cache-Control ${header(r, 'cache-control')}`);
         expect(varies(r) === 'Accept, Cookie', `/${locale}${name}: Vary ${header(r, 'vary')}`);
-        expect(!/^\s*<!doctype/i.test(r.body), `/${locale}${name}: the body is an HTML document`);
+        // The index is the text of the home page, and the whole site is the file the build put together.
+        const file = name === '/llms.txt' ? TEXTS_OF.get('/')[locale] : path.join(DIST, fileIn('llms-full', locale, 'txt'));
+        expect(r.body === readFileSync(file, 'utf8'), `/${locale}${name}: not the text of ${path.relative(ROOT, file)}`);
         bodies.add(sha(r.body));
       }
       expect(bodies.size === LOCALES.length, `${name}: ${bodies.size} distinct texts for ${LOCALES.length} languages`);
@@ -521,6 +523,8 @@ async function run() {
         expect(r.status === 200, `${asked}: status ${r.status}`);
         expect(header(r, 'content-type').startsWith('text/markdown'), `${asked}: ${header(r, 'content-type')}`);
         expect(header(r, 'content-language') === locale, `${asked}: Content-Language ${header(r, 'content-language')}`);
+        const file = TEXTS_OF.get(route)[locale];
+        expect(r.body === readFileSync(file, 'utf8'), `${asked}: not the text of ${path.relative(ROOT, file)}`);
       }
     }
   });
@@ -548,6 +552,42 @@ async function run() {
         expect(r.status === 404, `${asked}: status ${r.status}`);
         expect(header(r, 'content-type').startsWith('text/plain'), `${asked}: ${header(r, 'content-type')}`);
       }
+    }
+  });
+
+  // Where the file of a text stood, and its address, before a file named its
+  // language in its own name. The chat, and any other reader of the time,
+  // may still ask there.
+  const OLD_FILES = LOCALES.flatMap((locale) => [
+    ...WHOLE.map((name) => [`${name.replace(/\.txt$/, '')}/${locale}.txt`, `/${locale}${name}`]),
+    ...WITH_TEXT.map((route) => [`${route}/llms/${locale}.txt`, `${at(locale, route)}/llms.txt`]),
+  ]);
+
+  await test('the address of the file a text once stood in is sent on to the text, in its language, in one step', async () => {
+    for (const [asked, location] of OLD_FILES) {
+      expectSentOn(await probe(asked), asked, location);
+      const there = await read(location);
+      expect(there.status === 200 && header(there, 'content-language') === location.split('/')[1], `${asked}: sent on to ${location}, which answers ${there.status} in ${header(there, 'content-language')}`);
+    }
+    // The file named its language: the old parameter has no part in it, and the rest of the query goes on.
+    const [whole] = WHOLE;
+    const file = `${whole.replace(/\.txt$/, '')}/${OTHER}.txt`;
+    expectSentOn(await probe(`${file}?locale=${DEFAULT}&v=1`), `${file}?locale=${DEFAULT}&v=1`, `/${OTHER}${whole}?v=1`);
+  });
+
+  await test('an address like it that no text stood at is a plain 404', async () => {
+    const full = WHOLE[0].replace(/\.txt$/, '');
+    for (const asked of [
+      `${full}/${UNKNOWN}.txt`,
+      `${full}/${LONGER_LOCALE}.txt`,
+      `/${OTHER}${full}/${DEFAULT}.txt`,
+      `${NOWHERE}/llms/${DEFAULT}.txt`,
+      `${UNDER || NOWHERE}${full}/${DEFAULT}.txt`,
+      ...WITHOUT_TEXT.map((route) => `${route}/llms/${DEFAULT}.txt`),
+    ]) {
+      const r = await probe(asked);
+      expect(r.status === 404 && r.body === 'Not Found\n', `${asked}: status ${r.status}, ${JSON.stringify(r.body.slice(0, 40))}`);
+      expect(header(r, 'content-type').startsWith('text/plain'), `${asked}: ${header(r, 'content-type')}`);
     }
   });
 
@@ -639,6 +679,7 @@ async function run() {
         [`${from}/llms.txt`, `${at(DEFAULT, to)}/llms.txt`],
         [`${from}/llms.txt?locale=${OTHER}`, `${at(OTHER, to)}/llms.txt`],
         [`/${OTHER}${from}/llms.txt`, `${at(OTHER, to)}/llms.txt`],
+        [`${from}/llms/${OTHER}.txt`, `${at(OTHER, to)}/llms.txt`],
       ]) {
         const r = await probe(asked);
         expectSentOn(r, asked, location, status);
@@ -775,11 +816,19 @@ async function run() {
     expect(header(r, 'cache-control') === 'no-cache', `Cache-Control ${header(r, 'cache-control')}`);
   });
 
-  await test('the file the worker reads a text from is a file like any other, where the chat reads it', async () => {
-    for (const locale of LOCALES) {
-      const r = await read(`/llms-full/${locale}.txt`);
-      expect(r.status === 200, `/llms-full/${locale}.txt: status ${r.status}`);
-      expect(!/^\s*<!doctype/i.test(r.body), `/llms-full/${locale}.txt: the body is an HTML document`);
+  await test('the name of a text\'s file is no address: a plain 404, for each text of the build', async () => {
+    const files = LOCALES.flatMap((locale) => [
+      `/${fileIn('llms-full', locale, 'txt')}`,
+      ...ROUTES.filter(hasText).map((route) => `${route === '/' ? '' : route}/${fileIn('llms', locale, 'txt')}`),
+    ]);
+    for (const file of files) {
+      expect(existsSync(path.join(DIST, file)), `dist${file} is not there: the build names the text otherwise`);
+      for (const asked of [file, `/${OTHER}${file}`]) {
+        const r = await read(asked);
+        expect(r.status === 404 && r.body === 'Not Found\n', `${asked}: status ${r.status}`);
+        expect(header(r, 'content-type').startsWith('text/plain'), `${asked}: ${header(r, 'content-type')}`);
+        expect(header(r, 'cache-control') === 'no-store', `${asked}: Cache-Control ${header(r, 'cache-control')}`);
+      }
     }
   });
 
@@ -1473,7 +1522,7 @@ async function run() {
   await test('a page without its llms text in a language is a plain 404 there: no text of another language is served', async () => {
     for (const locale of LOCALES) {
       const other = LOCALES.find((name) => name !== locale);
-      const held = `${UNDER}/llms/${other}.txt`;
+      const held = `${UNDER}/${fileIn('llms', other, 'txt')}`;
       for (const [asked, headers] of [[`${at(locale, PAGE)}/llms.txt`, {}], [`${PAGE}/llms.txt?locale=${locale}`, {}]]) {
         const r = await askOver([held], asked, headers);
         expect(r.status === 404 && r.body === 'Not Found\n', `${asked}: ${r.status}, ${JSON.stringify(r.body)}`);
@@ -1488,7 +1537,7 @@ async function run() {
     // HTML: the type is all that tells such an answer from a text.
     const asMarkdown = { accept: 'text/markdown' };
     for (const locale of LOCALES) {
-      const held = `${UNDER}/llms/${locale}.txt`;
+      const held = `${UNDER}/${fileIn('llms', locale, 'txt')}`;
       const pageDocument = documentOf(PAGE, locale, LIGHT);
       const address = `${at(locale, PAGE)}/llms.txt`;
       // Answered as a text, the file is the text at both addresses: what
