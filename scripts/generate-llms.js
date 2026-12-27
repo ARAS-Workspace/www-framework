@@ -79,7 +79,7 @@ const { generateSite } = await import(pathToFileURL(TOOL).href).catch((error) =>
   return die(`${error.message}\n[gen-llms] run: npm --prefix tools/agentic-data-builder ci`);
 });
 
-const { pages, skipped } = await generateSite(ROOT, { header: true }).catch((error) => die(error.message));
+const { pages, skipped, idle } = await generateSite(ROOT, { header: true }).catch((error) => die(error.message));
 
 for (const { route } of pages) log(route);
 const texts = pages.flatMap((page) => page.texts);
@@ -87,4 +87,5 @@ const fallback = new Set(texts.flatMap((text) => text.unknown));
 
 log(`Generated ${texts.length} file(s) across ${pages.length} page(s).`);
 if (fallback.size) log(`Components left on fallback: ${[...fallback].sort().join(', ')}`);
+if (idle.length) log(`Rules of the site that no body asked for: ${[...idle].sort().join(', ')}`);
 if (skipped.length) log(`No MDX (hand-written or manual pages, skipped): ${skipped.join(', ')}`);

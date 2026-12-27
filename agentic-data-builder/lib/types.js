@@ -63,6 +63,7 @@
  * @property {Map<string,unknown>} exports        `export const` name → literal value.
  * @property {(id: string) => string|null} resolve  Imported identifier → transformed Markdown, or null.
  * @property {(id: string) => string|null} dispatch  Identifier → its registered rule's Markdown, or null.
+ * @property {(tag: string) => RuleFn|null} ruleOf  Tag → the builder's own rule for it, or null: for a rule of a site whose component wraps one every site has.
  */
 
 /**

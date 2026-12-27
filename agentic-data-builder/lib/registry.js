@@ -33,12 +33,17 @@ import { rule as Button } from './rules/Button.js';
 import { rule as CarbonIcons } from './rules/CarbonIcons.js';
 import { rule as AIChatAssistant } from './rules/AIChatAssistant.js';
 import { rule as DinoGame } from './rules/DinoGame.js';
+import { rule as Figure } from './rules/Figure.js';
 
 /**
  * The components every site has: those of the shared modules, Carbon's and the
- * router's link. To teach the builder about one of them, add a rule module and
- * one entry here. The rule of a component only one site has stands in that
- * site (src/local/llms/rules.ts, read by generate.js).
+ * router's link. To teach the builder about one of them, add a rule module
+ * named by its tag (rules/<Tag>.js), which exports the rule as `rule`, and
+ * one entry here. A rule that writes a sentence of its own keeps one for
+ * each language and gives the English one to any other. What rules share
+ * stands under rules/_shared. The rule of a component only one site has
+ * stands in that site: src/local/llms/rules.ts is its table, read by
+ * generate.js, and its rules stand beside it (lib/<Tag>.ts).
  * @type {import('./types.js').Rules}
  */
 const REGISTRY = {
@@ -46,10 +51,8 @@ const REGISTRY = {
   AIChatAssistant,
   DinoGame,
   ContentTabs,
+  Figure,
   InlineNotification,
-  // A wrapper of Carbon's InlineNotification passes the props contract (kind/title/
-  // subtitle) straight through, so the same rule serves both tags.
-  InlineNotificationWrapper: InlineNotification,
   // Navigation: react-router links and raw anchors share one markdown-link rule.
   Link,
   a: Link,
@@ -77,4 +80,17 @@ export function getRule(tag, own = {}) {
   // Member tags (e.g. `Mermaid.Lazy`) fall back to their base component's rule.
   const base = tag.split('.')[0];
   return own[tag] ?? own[base] ?? REGISTRY[tag] ?? REGISTRY[base] ?? null;
+}
+
+/**
+ * The entry of a site's table a tag takes its rule from: the tag or, for a
+ * member tag, its base. Null when the site holds no rule for it.
+ * @param {string} tag
+ * @param {import('./types.js').Rules} [own]  The rules of the site.
+ * @returns {string | null}
+ */
+export function ownEntry(tag, own = {}) {
+  const base = tag.split('.')[0];
+  if (own[tag]) return tag;
+  return own[base] ? base : null;
 }

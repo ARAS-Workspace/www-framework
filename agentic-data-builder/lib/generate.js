@@ -43,6 +43,7 @@ import { rel } from './formatters.js';
  * @property {string} output     The text, beside its body.
  * @property {string} locale     The locale of both, as the body's name says it.
  * @property {string[]} unknown  The components of the body that have no rule.
+ * @property {string[]} drawn    The entries of the site's rules the body asked for.
  */
 
 /**
@@ -59,7 +60,11 @@ import { rel } from './formatters.js';
  * @property {string | null} title  The title of a post in this file's locale, from its meta.json. Null for a page that is no post, and for a post that gives none.
  */
 
-/** Where a site keeps the rules of the components only it has. */
+/**
+ * The table of the rules of the components only a site has: component tag →
+ * rule. The rules themselves stand beside it, each under lib/ in the file its
+ * tag names.
+ */
 const SITE_RULES = 'src/local/llms/rules.ts';
 
 /**
@@ -273,7 +278,9 @@ function fillTemplate(template, coords, body) {
   } else {
     out = out.replaceAll('{{site}} — ', '').replace(/^\*\*path:\*\*.*(?:\r?\n){1,2}/m, '');
   }
-  return out.replace('{{content}}', body);
+  // Given as a function: put in as a text, a dollar sign of the body would be
+  // read as a pattern of the replacement.
+  return out.replace('{{content}}', () => body);
 }
 
 /**
@@ -300,17 +307,30 @@ export async function generate(input, opts) {
   const source = readFileSync(input, 'utf8');
   /** @type {string[]} */
   const unknown = [];
+  /** @type {Set<string>} */
+  const drawn = new Set();
   const root = siteRoot(input);
   const coords = await resolveCoordinates(root, input, locale);
-  const written = transformMdx(source, {
-    onUnknown: (t) => unknown.push(t),
-    sourcePath: input,
-    locale,
-    route: coords?.route,
-    address: coords?.path,
-    origin: coords?.origin,
-    rules: await loadSiteRules(root),
-  });
+  const rules = await loadSiteRules(root);
+  /** @type {string} */
+  let written;
+  try {
+    written = transformMdx(source, {
+      onUnknown: (t) => unknown.push(t),
+      onOwn: (entry) => drawn.add(entry),
+      sourcePath: input,
+      locale,
+      route: coords?.route,
+      address: coords?.path,
+      origin: coords?.origin,
+      rules,
+    });
+  } catch (error) {
+    // A rule that stops says what is wrong with its component, and not which
+    // body the component stands in. On a run over a whole site that is the
+    // first thing to know.
+    throw new Error(`${rel(input)}: ${error instanceof Error ? error.message : error}`, { cause: error });
+  }
   const body = coords ? underLanguage(written, coords) : written;
 
   let out = body;
@@ -320,7 +340,7 @@ export async function generate(input, opts) {
   if (coords?.title) out = withTitle(out, coords.title);
 
   writeFileSync(output, out, 'utf8');
-  return { input, output, locale, unknown: [...new Set(unknown)] };
+  return { input, output, locale, unknown: [...new Set(unknown)], drawn: [...drawn] };
 }
 
 /**
@@ -334,8 +354,9 @@ export async function generate(input, opts) {
  *
  * @param {string} root  Absolute path to the site's root.
  * @param {GenerateOptions} opts
- * @returns {Promise<{ pages: Array<{ route: string, texts: Written[] }>, skipped: string[] }>}
- *   The pages a text was written for, and the routes of the pages without a body.
+ * @returns {Promise<{ pages: Array<{ route: string, texts: Written[] }>, skipped: string[], idle: string[] }>}
+ *   The pages a text was written for, the routes of the pages without a body,
+ *   and the entries of the site's rules that no body asked for.
  */
 export async function generateSite(root, opts) {
   const router = path.join(root, 'src/router/index.tsx');
@@ -354,5 +375,12 @@ export async function generateSite(root, opts) {
     for (const locale of locales) texts.push(await generate(path.join(dir, bodyFile(locale)), opts));
     pages.push({ route, texts });
   }
-  return { pages, skipped: found.filter((page) => page.locales.length === 0).map((page) => page.route) };
+  // The rule of a component that is gone, or goes by another name now, is
+  // asked for by no body, and the texts are written as before: it is seen
+  // here alone, where every body of the site has been read. A rule that only
+  // another rule calls, and one whose tag stands only inside a component that
+  // writes what it holds itself, is asked for by no body either.
+  const drawn = new Set(pages.flatMap((page) => page.texts.flatMap((text) => text.drawn)));
+  const idle = Object.keys(await loadSiteRules(root)).filter((entry) => !drawn.has(entry));
+  return { pages, skipped: found.filter((page) => page.locales.length === 0).map((page) => page.route), idle };
 }

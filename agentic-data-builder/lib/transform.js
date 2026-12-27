@@ -34,7 +34,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMdx from 'remark-mdx';
 import remarkStringify from 'remark-stringify';
 import { visit, SKIP } from 'unist-util-visit';
-import { getRule } from './registry.js';
+import { getRule, ownEntry } from './registry.js';
 
 /** MDX plumbing nodes dropped from the output (mdxjsEsm handled separately). */
 const DROP_TYPES = new Set([
@@ -70,6 +70,7 @@ const MAX_DEPTH = 6;
  * @property {string} [address]
  * @property {string} [origin]
  * @property {import('./types.js').Rules} [rules]  The rules of the site's own components.
+ * @property {(entry: string) => void} [onOwn]  Told of each entry of the site's rules a rule is taken from.
  * @property {number} [depth]
  */
 
@@ -148,8 +149,10 @@ function attributesToProps(attributes = []) {
  * @param {TransformOptions} options
  * @returns {string}
  */
-function renderComponent(node, context, { rules, onUnknown }) {
+function renderComponent(node, context, { rules, onUnknown, onOwn }) {
   const rule = getRule(node.name, rules);
+  const own = ownEntry(node.name, rules);
+  if (own !== null && onOwn) onOwn(own);
   const props = attributesToProps(node.attributes);
   if (rule) return rule(props, node, context);
   if (onUnknown) onUnknown(node.name);
@@ -196,8 +199,25 @@ function agenticRules(options = {}) {
     // content — plain React components — to the registry instead of losing it.
     dispatch(id) {
       const rule = getRule(id, options.rules);
-      if (!rule) return null;
+      if (!rule) {
+        // What a tab holds and no rule writes is a component left without a
+        // rule, as a tag of the body is.
+        if (options.onUnknown) options.onUnknown(id);
+        return null;
+      }
+      const own = ownEntry(id, options.rules);
+      if (own !== null && options.onOwn) options.onOwn(own);
       return rule({}, { type: 'mdxJsxFlowElement', name: id, attributes: [], children: [] }, context);
+    },
+    // The builder's own rule for a tag, whatever the site's rules hold. A
+    // rule of the site calls it where its component hands the props it is
+    // given straight to one of the components every site has (a wrapper of
+    // Carbon's notification): the text is then the one written for that
+    // component, from the props of the wrapper. The node it is called with
+    // is the wrapper's, so a rule that reads the name of its tag reads the
+    // wrapper's.
+    ruleOf(tag) {
+      return getRule(tag);
     },
   };
 

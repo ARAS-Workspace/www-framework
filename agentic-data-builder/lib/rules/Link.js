@@ -30,7 +30,7 @@
 // A link without a text is named by its target: a path of the site as a
 // markdown link, since a path between angle brackets is no link in markdown.
 
-import { textContent } from '../mdast-text.js';
+import { textContent } from './_shared/mdast-text.js';
 
 /** @typedef {import('../types.js').MdxProps} MdxProps */
 

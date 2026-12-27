@@ -313,8 +313,9 @@ function globTest(pattern) {
 
 /**
  * Whether a file of the site's own area names a type of the tools, the way
- * src/local/llms/rules.ts does. The line is an `import type`: the build holds
- * nothing of it, so no code of the tools comes into the application with it.
+ * the rule files under src/local/llms do, by the short name @tools or by a
+ * path. The line is an `import type`: the build holds nothing of it, so no
+ * code of the tools comes into the application with it.
  */
 const namesToolType = (importer, line, target) =>
   importer.startsWith(LOCAL) && /^\s*import\s+type\s/.test(line) && target.startsWith('tools/') && existsSync(path.join(ROOT, target));

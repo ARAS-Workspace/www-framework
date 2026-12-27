@@ -28,7 +28,7 @@
 // markdown link is emitted instead. Buttons nested inside <Link> are already
 // consumed by the Link rule; this covers standalone buttons.
 
-import { textContent } from '../mdast-text.js';
+import { textContent } from './_shared/mdast-text.js';
 
 /** @typedef {import('../types.js').MdxProps} MdxProps */
 

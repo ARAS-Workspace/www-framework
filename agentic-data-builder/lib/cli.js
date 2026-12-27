@@ -75,8 +75,9 @@ export async function run(argv) {
           report(await generate(input, opts));
           return;
         }
-        const { pages } = await generateSite(path.resolve(TOOL_ROOT, '../..'), opts);
+        const { pages, idle } = await generateSite(path.resolve(TOOL_ROOT, '../..'), opts);
         for (const { texts } of pages) texts.forEach(report);
+        if (idle.length) log.warn(`Rules of the site that no body asked for: ${[...idle].sort().join(', ')}`);
       },
     );
 
