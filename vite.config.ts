@@ -52,16 +52,6 @@ export default defineConfig({
         }
       : undefined,
   },
-  preview: {
-    port: 5175,
-    // HTTPS with the certificate `npm run cert` makes for the site's host
-    https: fs.existsSync(path.resolve(ROOT, './certs/cert.pem'))
-      ? {
-          cert: fs.readFileSync(path.resolve(ROOT, './certs/cert.pem')),
-          key: fs.readFileSync(path.resolve(ROOT, './certs/key.pem')),
-        }
-      : undefined,
-  },
   resolve: {
     alias: {
       '@shared': path.resolve(ROOT, './src/shared'),
