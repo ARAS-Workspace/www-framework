@@ -18,6 +18,7 @@
       "@shared/*": ["${configDir}/src/shared/*"],
       "@pages/*": ["${configDir}/src/pages/*"],
       "@local/*": ["${configDir}/src/local/*"],
+      "@tools/*": ["${configDir}/tools/*"],
       "@routes": ["${configDir}/src/router/index.tsx"]
     },
 
