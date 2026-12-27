@@ -84,8 +84,10 @@ const { pages, skipped, idle } = await generateSite(ROOT, { header: true }).catc
 for (const { route } of pages) log(route);
 const texts = pages.flatMap((page) => page.texts);
 const fallback = new Set(texts.flatMap((text) => text.unknown));
+const nameless = new Set(texts.flatMap((text) => text.nameless));
 
 log(`Generated ${texts.length} file(s) across ${pages.length} page(s).`);
 if (fallback.size) log(`Components left on fallback: ${[...fallback].sort().join(', ')}`);
+if (nameless.size) log(`Icons Carbon's data does not name, written by their tags: ${[...nameless].sort().join(', ')}`);
 if (idle.length) log(`Rules of the site that no body asked for: ${[...idle].sort().join(', ')}`);
 if (skipped.length) log(`No MDX (hand-written or manual pages, skipped): ${skipped.join(', ')}`);

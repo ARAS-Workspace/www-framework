@@ -32,13 +32,17 @@ import { log, rel } from './formatters.js';
 import { generate, generateSite } from './generate.js';
 
 /**
- * Say what was written, and which components of the body had no rule.
+ * Say what was written, which components of the body had no rule, and which of
+ * its icons Carbon's data gives no name to.
  * @param {import('./generate.js').Written} text
  */
-function report({ input, output, unknown }) {
+function report({ input, output, unknown, nameless }) {
   log.success(`${rel(input)} → ${rel(output)}`);
   if (unknown.length) {
     log.warn(`No rule for: ${unknown.join(', ')} (used fallback directive)`);
+  }
+  if (nameless.length) {
+    log.warn(`Icons Carbon's data does not name: ${nameless.join(', ')} (written by their tags)`);
   }
 }
 

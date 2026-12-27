@@ -44,6 +44,7 @@ import { rel } from './formatters.js';
  * @property {string} locale     The locale of both, as the body's name says it.
  * @property {string[]} unknown  The components of the body that have no rule.
  * @property {string[]} drawn    The entries of the site's rules the body asked for.
+ * @property {string[]} nameless  The icons of the body that Carbon's data gives no name to: each is written by its tag.
  */
 
 /**
@@ -309,6 +310,8 @@ export async function generate(input, opts) {
   const unknown = [];
   /** @type {Set<string>} */
   const drawn = new Set();
+  /** @type {Set<string>} */
+  const nameless = new Set();
   const root = siteRoot(input);
   const coords = await resolveCoordinates(root, input, locale);
   const rules = await loadSiteRules(root);
@@ -318,6 +321,7 @@ export async function generate(input, opts) {
     written = transformMdx(source, {
       onUnknown: (t) => unknown.push(t),
       onOwn: (entry) => drawn.add(entry),
+      onNameless: (icon) => nameless.add(icon),
       sourcePath: input,
       locale,
       route: coords?.route,
@@ -340,7 +344,7 @@ export async function generate(input, opts) {
   if (coords?.title) out = withTitle(out, coords.title);
 
   writeFileSync(output, out, 'utf8');
-  return { input, output, locale, unknown: [...new Set(unknown)], drawn: [...drawn] };
+  return { input, output, locale, unknown: [...new Set(unknown)], drawn: [...drawn], nameless: [...nameless] };
 }
 
 /**

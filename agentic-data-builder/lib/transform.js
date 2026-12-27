@@ -35,6 +35,7 @@ import remarkMdx from 'remark-mdx';
 import remarkStringify from 'remark-stringify';
 import { visit, SKIP } from 'unist-util-visit';
 import { getRule, ownEntry } from './registry.js';
+import { ICONS, nameOf, rule as CarbonIcons } from './rules/CarbonIcons.js';
 
 /** MDX plumbing nodes dropped from the output (mdxjsEsm handled separately). */
 const DROP_TYPES = new Set([
@@ -71,6 +72,7 @@ const MAX_DEPTH = 6;
  * @property {string} [origin]
  * @property {import('./types.js').Rules} [rules]  The rules of the site's own components.
  * @property {(entry: string) => void} [onOwn]  Told of each entry of the site's rules a rule is taken from.
+ * @property {(icon: string) => void} [onNameless]  Told of each icon Carbon's data gives no name to.
  * @property {number} [depth]
  */
 
@@ -124,6 +126,29 @@ function collectExports(node, exportsMap) {
 }
 
 /**
+ * The icons a body takes from Carbon's package: the tag the body draws → the
+ * name the package gives the icon. The two differ where the body renames it
+ * (`import { Link as LinkIcon }`). An icon is the one component whose import
+ * says which rule writes it: many are named as other components are. The
+ * imports are read from the tree, so a line of code a page quotes is none.
+ * @param {any} tree
+ * @returns {Map<string, string>}
+ */
+function iconsOf(tree) {
+  const icons = new Map();
+  for (const node of tree.children) {
+    if (node.type !== 'mdxjsEsm') continue;
+    for (const stmt of node.data?.estree?.body ?? []) {
+      if (stmt.type !== 'ImportDeclaration' || stmt.source.value !== ICONS) continue;
+      for (const taken of stmt.specifiers) {
+        if (taken.type === 'ImportSpecifier') icons.set(taken.local.name, taken.imported.name);
+      }
+    }
+  }
+  return icons;
+}
+
+/**
  * Flatten an mdast JSX node's attributes into a plain props object.
  * @param {Array<object>} [attributes]
  * @returns {import('./types.js').MdxProps}
@@ -147,9 +172,15 @@ function attributesToProps(attributes = []) {
  * @param {object} node
  * @param {RuleContext} context
  * @param {TransformOptions} options
+ * @param {Map<string, string>} icons  The icons of the body (iconsOf).
  * @returns {string}
  */
-function renderComponent(node, context, { rules, onUnknown, onOwn }) {
+function renderComponent(node, context, { rules, onUnknown, onOwn, onNameless }, icons) {
+  const icon = icons.get(node.name);
+  if (icon !== undefined) {
+    if (nameOf(icon) === null && onNameless) onNameless(icon);
+    return CarbonIcons({}, { name: icon });
+  }
   const rule = getRule(node.name, rules);
   const own = ownEntry(node.name, rules);
   if (own !== null && onOwn) onOwn(own);
@@ -222,6 +253,7 @@ function agenticRules(options = {}) {
   };
 
   return (/** @type {object} */ tree) => {
+    const icons = iconsOf(tree);
     visit(tree, (node, index, parent) => {
       if (!parent || index == null) return undefined;
 
@@ -240,9 +272,9 @@ function agenticRules(options = {}) {
           parent.children.splice(index, 1, ...node.children);
           return index; // revisit from the first spliced child
         }
-        const value = renderComponent(node, context, options);
+        const value = renderComponent(node, context, options, icons);
         if (value === '') {
-          parent.children.splice(index, 1); // decorative — leave no residue
+          parent.children.splice(index, 1); // nothing to say — leave no residue
           // Removing an inline node strands the space that followed it (it
           // would stringify as a hard `&#x20;` at a heading start) — trim it.
           const next = parent.children[index];

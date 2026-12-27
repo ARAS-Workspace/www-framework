@@ -30,7 +30,6 @@ import { rule as ContentTabs } from './rules/ContentTabs.js';
 import { rule as InlineNotification } from './rules/InlineNotification.js';
 import { rule as Link } from './rules/Link.js';
 import { rule as Button } from './rules/Button.js';
-import { rule as CarbonIcons } from './rules/CarbonIcons.js';
 import { rule as AIChatAssistant } from './rules/AIChatAssistant.js';
 import { rule as DinoGame } from './rules/DinoGame.js';
 import { rule as Figure } from './rules/Figure.js';
@@ -43,7 +42,9 @@ import { rule as Figure } from './rules/Figure.js';
  * each language and gives the English one to any other. What rules share
  * stands under rules/_shared. The rule of a component only one site has
  * stands in that site: src/local/llms/rules.ts is its table, read by
- * generate.js, and its rules stand beside it (lib/<Tag>.ts).
+ * generate.js, and its rules stand beside it (lib/<Tag>.ts). An icon of
+ * Carbon has an entry in neither: transform.js knows it by the package its
+ * body takes it from, and rules/CarbonIcons.js writes it.
  * @type {import('./types.js').Rules}
  */
 const REGISTRY = {
@@ -57,16 +58,6 @@ const REGISTRY = {
   Link,
   a: Link,
   Button,
-  // @carbon/icons-react tags — one name-dispatched rule (✓/✗ or dropped).
-  Checkmark: CarbonIcons,
-  Close: CarbonIcons,
-  Industry: CarbonIcons,
-  Building: CarbonIcons,
-  Rocket: CarbonIcons,
-  Enterprise: CarbonIcons,
-  Chemistry: CarbonIcons,
-  Education: CarbonIcons,
-  Idea: CarbonIcons,
 };
 
 /**
