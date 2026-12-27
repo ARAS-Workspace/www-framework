@@ -188,6 +188,12 @@ const hasText = (route) => {
 };
 const WITH_TEXT = SUBPAGES.filter(hasText);
 const WITHOUT_TEXT = SUBPAGES.filter((route) => !hasText(route));
+// The file a page's text is committed in, and the one the build puts all of
+// them into. That one is named here in words, and not by the function the
+// build and the worker name it with: they would follow a change of the rule
+// together, and nothing would see it.
+const textOf = (route, locale) => TEXTS_OF.get(route)[locale];
+const wholeOf = (locale) => path.join(DIST, `llms-full.${locale}.txt`);
 // The file a page's document is written to in a language and a theme, from
 // the root of the build: the name is the build's own rule (lib/site.js).
 const documentOf = (route, locale, theme) => `${route === '/' ? '' : route}/${documentFile(theme, locale)}`;
@@ -287,6 +293,17 @@ async function read(pathname, headers = {}) {
   expect(r.status < 300 || r.status >= 400, `${pathname}: sent on to ${header(r, 'location')} (${r.status}), nothing to read`);
   expect(r.body !== '', `${pathname}: an empty answer (${r.status}), nothing to read`);
   return r;
+}
+
+// A text as it is served, wherever it stands: markdown in its language, asked
+// for again each time, and word for word what its file holds.
+function expectText(r, asked, locale, file) {
+  expect(r.status === 200, `${asked}: status ${r.status}`);
+  expect(header(r, 'content-type').startsWith('text/markdown'), `${asked}: ${header(r, 'content-type')}`);
+  expect(header(r, 'content-language') === locale, `${asked}: Content-Language ${header(r, 'content-language')}`);
+  expect(header(r, 'cache-control') === 'no-cache', `${asked}: Cache-Control ${header(r, 'cache-control')}`);
+  expect(varies(r) === 'Accept, Cookie', `${asked}: Vary ${header(r, 'vary')}`);
+  expect(r.body === readFileSync(file, 'utf8'), `${asked}: not the text of ${path.relative(ROOT, file)}`);
 }
 
 // An answer that sends on: where to, for how long, and asked again each time.
@@ -472,34 +489,39 @@ async function run() {
   // text, and every page in one file. A site has both: they are where an
   // agent looks first.
   const WHOLE = ['/llms-full.txt', '/llms.txt'];
+  const fileOf = (name, locale) => (name === '/llms.txt' ? textOf('/', locale) : wholeOf(locale));
 
   await test('the texts of the whole site are served under each language, as markdown', async () => {
     for (const name of WHOLE) {
       const bodies = new Set();
       for (const locale of LOCALES) {
         const r = await read(`/${locale}${name}`);
-        expect(r.status === 200, `/${locale}${name}: status ${r.status}`);
-        expect(header(r, 'content-type').startsWith('text/markdown'), `/${locale}${name}: ${header(r, 'content-type')}`);
-        expect(header(r, 'content-language') === locale, `/${locale}${name}: Content-Language ${header(r, 'content-language')}`);
-        expect(header(r, 'cache-control') === 'no-cache', `/${locale}${name}: Cache-Control ${header(r, 'cache-control')}`);
-        expect(varies(r) === 'Accept, Cookie', `/${locale}${name}: Vary ${header(r, 'vary')}`);
-        // The index is the text of the home page, and the whole site is the file the build put together.
-        const file = name === '/llms.txt' ? TEXTS_OF.get('/')[locale] : path.join(DIST, fileIn('llms-full', locale, 'txt'));
-        expect(r.body === readFileSync(file, 'utf8'), `/${locale}${name}: not the text of ${path.relative(ROOT, file)}`);
+        expectText(r, `/${locale}${name}`, locale, fileOf(name, locale));
         bodies.add(sha(r.body));
       }
       expect(bodies.size === LOCALES.length, `${name}: ${bodies.size} distinct texts for ${LOCALES.length} languages`);
     }
   });
 
+  await test('the text of the whole site holds the text of every page, each once and word for word, and says how many there are', async () => {
+    const pages = ['/', ...WITH_TEXT];
+    for (const locale of LOCALES) {
+      const file = path.relative(ROOT, wholeOf(locale));
+      const [head, ...sections] = readFileSync(wholeOf(locale), 'utf8').split(/^-{80}$/m).map((part) => part.trim());
+      expect(sections.length === pages.length, `${file}: ${sections.length} parts for ${pages.length} pages`);
+      for (const route of pages) {
+        // The notice a page's text opens with stands in the file once, at its head.
+        const text = readFileSync(textOf(route, locale), 'utf8');
+        const times = sections.filter((section) => section === text.slice(text.indexOf('**path:**')).trim()).length;
+        expect(times === 1, `${file}: the text of ${route} stands in it ${times} times`);
+      }
+      expect(head.includes(`**pages:** ${pages.length} `), `${file}: its head does not say ${pages.length} pages`);
+    }
+  });
+
   await test(`at the root they stand too, where an agent looks first, in ${DEFAULT}`, async () => {
     for (const name of WHOLE) {
-      const r = await read(name);
-      const own = await read(`/${DEFAULT}${name}`);
-      expect(r.status === 200, `${name}: status ${r.status}`);
-      expect(header(r, 'content-type').startsWith('text/markdown'), `${name}: ${header(r, 'content-type')}`);
-      expect(header(r, 'content-language') === DEFAULT, `${name}: Content-Language ${header(r, 'content-language')}`);
-      expect(sha(r.body) === sha(own.body), `${name}: not the text of /${DEFAULT}${name}`);
+      expectText(await read(name), name, DEFAULT, fileOf(name, DEFAULT));
       const visited = await read(name, { cookie: `preferred_locale=${OTHER}`, 'accept-language': OTHER });
       expect(header(visited, 'content-language') === DEFAULT, `${name}: a cookie or a header changed its language to ${header(visited, 'content-language')}`);
     }
@@ -519,12 +541,7 @@ async function run() {
     for (const route of WITH_TEXT) {
       for (const locale of LOCALES) {
         const asked = `${at(locale, route)}/llms.txt`;
-        const r = await read(asked);
-        expect(r.status === 200, `${asked}: status ${r.status}`);
-        expect(header(r, 'content-type').startsWith('text/markdown'), `${asked}: ${header(r, 'content-type')}`);
-        expect(header(r, 'content-language') === locale, `${asked}: Content-Language ${header(r, 'content-language')}`);
-        const file = TEXTS_OF.get(route)[locale];
-        expect(r.body === readFileSync(file, 'utf8'), `${asked}: not the text of ${path.relative(ROOT, file)}`);
+        expectText(await read(asked), asked, locale, textOf(route, locale));
       }
     }
   });
@@ -566,6 +583,7 @@ async function run() {
   await test('the address of the file a text once stood in is sent on to the text, in its language, in one step', async () => {
     for (const [asked, location] of OLD_FILES) {
       expectSentOn(await probe(asked), asked, location);
+      expectSentOn(await probe(`${asked}?v=1`), `${asked}?v=1`, `${location}?v=1`);
       const there = await read(location);
       expect(there.status === 200 && header(there, 'content-language') === location.split('/')[1], `${asked}: sent on to ${location}, which answers ${there.status} in ${header(there, 'content-language')}`);
     }
@@ -810,6 +828,18 @@ async function run() {
     expect(header(r, 'cache-control') === 'no-cache', `Cache-Control ${header(r, 'cache-control')}`);
   });
 
+  await test('a request for the head alone is answered as one for the whole, with no body', async () => {
+    for (const asked of [`/${OTHER}/llms-full.txt`, at(OTHER, PAGE), PAGE, `/llms-full/${OTHER}.txt`, '/robots.txt', `/${OTHER}${NOWHERE}`]) {
+      const whole = await probe(asked);
+      const head = await fetch(BASE + asked, { method: 'HEAD', redirect: 'manual' });
+      expect(head.status === whole.status, `HEAD ${asked}: status ${head.status}, not ${whole.status}`);
+      for (const name of ['content-type', 'content-language', 'cache-control', 'location']) {
+        expect(header(head, name) === header(whole, name), `HEAD ${asked}: ${name} ${header(head, name) || 'none'}, not ${header(whole, name) || 'none'}`);
+      }
+      expect((await head.text()) === '', `HEAD ${asked}: it has a body`);
+    }
+  });
+
   await test('manifest.json revalidates', async () => {
     const r = await read('/manifest.json');
     expect(r.status === 200, `status ${r.status}`);
@@ -852,21 +882,14 @@ async function run() {
     for (const route of WITH_TEXT) {
       for (const locale of LOCALES) {
         const r = await read(at(locale, route), { accept: 'text/markdown', cookie: `preferred_locale=${LOCALES.find((name) => name !== locale)}` });
-        const text = await read(`${at(locale, route)}/llms.txt`);
-        expect(r.status === 200, `${at(locale, route)}: status ${r.status}`);
-        expect(header(r, 'content-type').startsWith('text/markdown'), `${at(locale, route)}: ${header(r, 'content-type')}`);
-        expect(header(r, 'content-language') === locale, `${at(locale, route)}: Content-Language ${header(r, 'content-language')}`);
-        expect(sha(r.body) === sha(text.body), `${at(locale, route)}: not the text of ${at(locale, route)}/llms.txt`);
+        expectText(r, `${at(locale, route)} as markdown`, locale, textOf(route, locale));
       }
     }
   });
 
   await test('the home page has its markdown too', async () => {
     for (const locale of LOCALES) {
-      const r = await read(at(locale, '/'), { accept: 'text/markdown' });
-      expect(r.status === 200, `${at(locale, '/')}: status ${r.status}`);
-      expect(header(r, 'content-type').startsWith('text/markdown'), `${at(locale, '/')}: ${header(r, 'content-type')}`);
-      expect(header(r, 'content-language') === locale, `${at(locale, '/')}: Content-Language ${header(r, 'content-language')}`);
+      expectText(await read(at(locale, '/'), { accept: 'text/markdown' }), `${at(locale, '/')} as markdown`, locale, textOf('/', locale));
     }
   });
 
@@ -1529,6 +1552,24 @@ async function run() {
       }
       const there = await askOver([held], `${at(other, PAGE)}/llms.txt`);
       expect(there.status === 200 && there.body === held, `${at(other, PAGE)}/llms.txt: ${there.status}, ${there.body}`);
+      // A client that asks for markdown gets the page in its language, as anyone does.
+      const pageDocument = documentOf(PAGE, locale, LIGHT);
+      const page = await askOver([held, pageDocument], at(locale, PAGE), { accept: 'text/markdown' });
+      expect(page.status === 200 && page.body === pageDocument, `${at(locale, PAGE)} as markdown: ${page.status}, ${page.body}, not the document of the page`);
+    }
+  });
+
+  await test('a text of the whole site that is missing in a language is a plain 404 there, and nothing is sent on to it', async () => {
+    for (const locale of LOCALES) {
+      // Every other text of the site stands: none of them is an answer.
+      const files = LOCALES.flatMap((name) => ['llms', 'llms-full'].map((stem) => `/${fileIn(stem, name, 'txt')}`));
+      for (const stem of ['llms', 'llms-full']) {
+        const held = files.filter((file) => file !== `/${fileIn(stem, locale, 'txt')}`);
+        for (const asked of [`/${locale}/${stem}.txt`, `/${stem}.txt?locale=${locale}`, `/${stem}/${locale}.txt`, ...(locale === DEFAULT ? [`/${stem}.txt`] : [])]) {
+          const r = await askOver(held, asked);
+          expect(r.status === 404 && r.body === 'Not Found\n', `${asked}: ${r.status}, ${JSON.stringify(r.body)}`);
+        }
+      }
     }
   });
 
