@@ -11,7 +11,8 @@
 
 /**
  * The browser suite: every page of the built site, opened in a browser, with
- * what goes wrong while it takes its document over followed (hydration.js).
+ * what goes wrong while it takes its document over followed, and every link
+ * the pages draw (hydration.js).
  *
  * Like the worker's contract suite it runs against the production artefact,
  * `wrangler pages dev` over the built `dist/`, the same worker and the same

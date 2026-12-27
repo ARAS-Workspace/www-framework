@@ -25,10 +25,14 @@ const documentFile = __DOCUMENT_FILE__;
 //   0. the address           locale (the first part of the path), theme (cookie)
 //   1. llms endpoints        <route>/llms.txt, /llms-full.txt → markdown
 //   2. the route             is the path one of the site's own pages?
-//   3. static files          any other dotted path; a miss is a real 404
+//   3. static files          any other dotted path; a miss is a real 404, and
+//                            a path that is no page either is not found here
 //   4. markdown negotiation  Accept: text/markdown → this page's llms text
 //   5. the document          index.<theme>.<locale>.html
-//   6. not found             every other path: 404, the app's not-found document
+//   6. not found             a page whose documents are missing: the same 404
+//
+// A path that is no page and no file gets the app's not-found document, with
+// a 404, before the stages that serve a page.
 //
 // The order is correctness, not style: llms paths end in `.txt`, so stage 3
 // would swallow them if it ran first.
@@ -415,7 +419,7 @@ export default {
     // serve a page, and it is not sent on. An address that names no language
     // gets the not-found document of the default one, whatever its query
     // says: the application then writes the address under that language
-    // before it starts (base/entry/browser.tsx).
+    // before it starts (base/entry/language.ts).
     const locale = named.locale ?? DEFAULT_LOCALE;
     if (!resolved) return notFound(env, url, request, locale, theme);
     const { route } = resolved;

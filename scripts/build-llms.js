@@ -20,8 +20,9 @@
  * text ships it in every language of the site: the worker serves a text under
  * its language or not at all. Which texts a page ships is read by the site's
  * reader (lib/site.js), which stops on a page that ships some of them and on
- * a text named for no language of the site. A site where no page ships a
- * text stops the build here: the worker would have none to serve.
+ * a text named for no language of the site. The home page's text is the
+ * index of the site, `/llms.txt`, where an agent looks first: a home page
+ * without one stops the build here.
  *
  * `llms-full.txt` is a build artefact, not a committed file: it is a pure,
  * deterministic concatenation of the committed per-page texts, the same
@@ -44,10 +45,11 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildRouteMap } from './lib/route-sources.js';
-import { addressIn, readIdentity, readSite, readTexts, siteHost } from './lib/site.js';
+import { addressIn, fileIn, readIdentity, readSite, readTexts, siteHost } from './lib/site.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const DIST = path.join(ROOT, 'dist');
+const rel = (file) => path.relative(ROOT, file).split(path.sep).join('/');
 const log = (msg) => console.log(`[llms] ${msg}`);
 const die = (msg) => {
   console.error(`[llms] ${msg}`);
@@ -142,7 +144,9 @@ for (const [route, dir] of [...routeMap].sort((a, b) => a[0].localeCompare(b[0])
   }
 }
 if (wrong.length > 0) die(wrong.join('\n[llms] '));
-if (shipped.length === 0) die('no page of the site ships an llms text (llms.<locale>.txt in the page\'s folder): the build would serve none');
+if (!shipped.some(({ route }) => route === '/')) {
+  die(`the home page ships no llms text: ${LOCALES.map((locale) => rel(path.join(routeMap.get('/') ?? ROOT, fileIn('llms', locale, 'txt')))).join(' and ')} would be the site's /llms.txt`);
+}
 
 /** @type {Record<string, string[]>} */
 const sections = Object.fromEntries(LOCALES.map((l) => [l, []]));

@@ -580,7 +580,9 @@ for (const { dir, stem, ext, written } of FAMILIES.values()) {
 
 // 12. A record of identity holds every language. A page's or a post's
 // meta.json says a title and a description in each of them. The site's
-// seo.json holds a block for each, and the blocks hold the same keys.
+// seo.json holds a block for each, and the blocks hold the same keys, with
+// no empty text among them (a value the site does not have is null). A
+// record is one file: one for each language (meta.en.json) is none.
 const isTable = (node) => node !== null && typeof node === 'object' && !Array.isArray(node);
 const isText = (value) => typeof value === 'string' && value.trim() !== '';
 /** What a record holds, or null when it cannot be read as a table. */
@@ -620,10 +622,22 @@ if (!FILE_SET.has(IDENTITY)) {
   const held = recordIn(IDENTITY);
   const said = [];
   for (const language of held === null ? [] : LANGUAGES) {
-    if (isTable(held[language])) said.push(leaves(held[language]).map((leaf) => leaf.key).sort().join(' '));
-    else found[12].add(`${IDENTITY} holds no block for ${language}`);
+    if (!isTable(held[language])) {
+      found[12].add(`${IDENTITY} holds no block for ${language}`);
+      continue;
+    }
+    const texts = leaves(held[language]);
+    said.push(texts.map((leaf) => leaf.key).sort().join(' '));
+    for (const { key, value } of texts) {
+      if (typeof value === 'string' && value.trim() === '') found[12].add(`${IDENTITY}: ${language}.${key} is an empty text`);
+    }
   }
   if (new Set(said).size > 1) found[12].add(`${IDENTITY}: its blocks do not hold the same keys`);
+}
+for (const { dir, stem, ext, written } of FAMILIES.values()) {
+  const record = `${stem}.${ext}`;
+  if (record !== RECORD && record !== path.posix.basename(IDENTITY)) continue;
+  found[12].add(`${dir} holds ${written.map((language) => `${stem}.${language}.${ext}`).join(', ')}: a record of identity is one ${record} with a block for each language`);
 }
 
 // ── What is known, and the verdict ───────────────────────────────────────────
@@ -661,7 +675,7 @@ console.log(`  ${FILES.length} files under src/ and ${ENTRIES}/, ${TAKES.length}
 console.log(`  ${MODULES.length} shared modules on ${STEPS.length} steps`);
 console.log(`  ${LANG_HOMES.length} folders with lang files, ${FAMILIES.size} names that carry a language, ${RECORDS.length} records of identity under ${PAGES}`);
 for (const line of [...LOST, ...unreadable]) console.log(`  ✗ ${line}`);
-if (LOST.length + unreadable.length > 0) differ += 1;
+const unread = LOST.length + unreadable.length;
 
 for (const rule of Object.keys(RULES)) {
   section(`${rule}. ${RULES[rule]}`);
@@ -683,5 +697,5 @@ for (const rule of Object.keys(RULES)) {
 }
 
 console.log('');
-log(`${hold} of ${RULE_COUNT} hold, ${differ} differ, ${exceptions} known in not-yet.json`);
-process.exit(differ === 0 ? 0 : 1);
+log(`${hold} of ${RULE_COUNT} hold, ${differ} differ, ${unread > 0 ? `${unread} not read, ` : ''}${exceptions} known in not-yet.json`);
+process.exit(differ + unread === 0 ? 0 : 1);

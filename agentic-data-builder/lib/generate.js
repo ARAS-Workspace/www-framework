@@ -73,13 +73,19 @@ const textFile = (/** @type {string} */ locale) => `llms.${locale}.txt`;
 
 /**
  * The locales a page folder holds a body in, by name. A body named without a
- * locale (`index.mdx`) stops the run: no text would be written from it, and
- * nothing would say so.
+ * locale (`index.mdx`) stops the run, and so does a folder whose MDX is all
+ * under other names (`notice.en.mdx`): no text would be written from it, the
+ * page would pass for one whose text is written by hand, and nothing would
+ * say so. MDX of another name beside a body is a part the page takes in.
  * @param {string} dir
  * @returns {string[]}
  */
 function bodiesOf(dir) {
-  const files = readdirSync(dir).filter((file) => /^index(\..*)?\.mdx$/.test(file));
+  const held = readdirSync(dir).filter((file) => file.endsWith('.mdx'));
+  const files = held.filter((file) => /^index(\..*)?\.mdx$/.test(file));
+  if (files.length === 0 && held.length > 0) {
+    throw new Error(`${held.map((file) => rel(path.join(dir, file))).join(', ')}: the body of a page is named index.<locale>.mdx, and this folder holds none`);
+  }
   const nameless = files.filter((file) => !BODY.test(file));
   if (nameless.length > 0) {
     throw new Error(`${nameless.map((file) => rel(path.join(dir, file))).join(', ')}: the body of a page is named index.<locale>.mdx`);

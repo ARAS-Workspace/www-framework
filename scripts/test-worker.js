@@ -62,6 +62,9 @@
  *   npm run prod           # the suite tests the build output — build first
  *   npm run test:worker    # spawns wrangler on a scratch port, tears it down
  *   node tools/scripts/test-worker.js --url http://127.0.0.1:8788   # reuse a server
+ *
+ * The server may be a deployed one: with the address of a deploy the suite
+ * asks the platform itself, against the dist/ that was deployed.
  */
 
 import { spawn } from 'node:child_process';
@@ -81,8 +84,8 @@ const DIST = path.join(ROOT, 'dist');
 // wrangler belongs to this package (tools/scripts/), so it is run by path: `npx`
 // from ROOT would look in the site's own node_modules.
 const WRANGLER = path.join(__dirname, 'node_modules', '.bin', 'wrangler');
-// Overridable for the one environment the suite shares with other work — the
-// self-hosted CI runner — so a port collision is a one-line workflow fix.
+// Overridable, so the suite can run where another server holds the port, or
+// beside a second run of itself.
 const PORT = Number(process.env.TEST_WORKER_PORT) || 8790;
 
 const urlFlag = process.argv.indexOf('--url');
@@ -460,9 +463,10 @@ async function run() {
 
   section('1. llms endpoints — markdown under the language, explicit 404 on a miss');
 
-  // The two texts of the whole site: the index the home page ships, and every
-  // page in one file.
-  const WHOLE = ['/llms-full.txt', ...(hasText('/') ? ['/llms.txt'] : [])];
+  // The two texts of the whole site: the index, which is the home page's own
+  // text, and every page in one file. A site has both: they are where an
+  // agent looks first.
+  const WHOLE = ['/llms-full.txt', '/llms.txt'];
 
   await test('the texts of the whole site are served under each language, as markdown', async () => {
     for (const name of WHOLE) {
@@ -803,7 +807,7 @@ async function run() {
     }
   });
 
-  await testIf(hasText('/'), 'the home page ships no llms text', 'the home page has its markdown too', async () => {
+  await test('the home page has its markdown too', async () => {
     for (const locale of LOCALES) {
       const r = await read(at(locale, '/'), { accept: 'text/markdown' });
       expect(r.status === 200, `${at(locale, '/')}: status ${r.status}`);

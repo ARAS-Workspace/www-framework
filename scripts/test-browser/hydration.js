@@ -12,14 +12,14 @@
  */
 
 /**
- * The ground the browser suite stands on: the pages of the site, and the
- * watch that follows what goes wrong while a page takes its document over
- * (hydration).
+ * The ground the browser suite stands on: the pages of the site, the watch
+ * that follows what goes wrong while a page takes its document over
+ * (hydration), and the walk along the links a page draws.
  *
  * The documents are React's server render, written at build time. In the
  * browser the application adopts each as it stands. When it cannot, React
  * throws the served part away and draws it again, and a visitor sees the page
- * replaced under their eyes. The suite opens every page and follows three
+ * replaced under their eyes. The suite opens every page and follows five
  * things, none of which knows what a page holds:
  *
  *   the console      every error the page writes or throws
@@ -27,7 +27,7 @@
  *                    with, and whether React still holds each of them once
  *                    the page has gone quiet
  *   the document     the language and the theme the served document says it
- *                    is in (the two attributes the build writes on its
+ *                    is in (two of the attributes the build writes on its
  *                    <html> tag), against the language of the address and
  *                    the theme of the visitor: a walk that is served the
  *                    default document every time opens that one alone and
@@ -36,6 +36,9 @@
  *                    (a page that is sent on is opened somewhere else, and
  *                    a walk that follows would not say so), and where the
  *                    tab stands once the page has gone quiet
+ *   the cookie       the one a language was once kept in, which a page
+ *                    leaves as the visitor brought it: a page's language is
+ *                    its address, and nothing is written down about it
  *
  * The matrix: what can go wrong, and where it shows in a production build.
  * Measured kind by kind with React 19.2, each produced once in a page.
@@ -133,8 +136,9 @@ const BOUNDARY = /^\$[?!~]?$/;
 
 /**
  * What the pages of the running test wrote or threw, the documents the walk
- * expects no page behind, and the theme of its visitor, by its TestInfo.
- * @type {WeakMap<object, { errors: string[], missing: Set<string>, theme: string }>}
+ * expects no page behind, and the theme and the old cookie of its visitor, by
+ * its TestInfo.
+ * @type {WeakMap<object, { errors: string[], missing: Set<string>, theme: string, oldLanguage: string | null }>}
  */
 const heard = new WeakMap();
 
@@ -151,7 +155,7 @@ export const test = base.extend({
       const origin = new URL(baseURL).origin;
       const errors = [];
       const missing = new Set();
-      heard.set(testInfo, { errors, missing, theme });
+      heard.set(testInfo, { errors, missing, theme, oldLanguage });
       if (oldLanguage !== null) await context.addCookies([{ name: OLD_LOCALE_COOKIE, value: oldLanguage, url: baseURL }]);
       if (theme !== DEFAULT_THEME) await context.addCookies([{ name: THEME_COOKIE, value: theme, url: baseURL }]);
 
@@ -185,6 +189,19 @@ export const test = base.extend({
     { auto: true },
   ],
 });
+
+/**
+ * What a page did to the cookie the language was once kept in: nothing, when
+ * the visitor still holds what they came with.
+ * @param {import('@playwright/test').Page} page
+ * @returns {Promise<string[]>}
+ */
+async function languageKept(page) {
+  const { oldLanguage } = heard.get(base.info());
+  const held = (await page.context().cookies()).find(({ name }) => name === OLD_LOCALE_COOKIE)?.value ?? null;
+  if (held === oldLanguage) return [];
+  return [`the cookie ${OLD_LOCALE_COOKIE} is ${held ?? 'gone'}, and the visitor came ${oldLanguage === null ? 'without one' : `with ${oldLanguage}`}: a page writes no language down`];
+}
 
 /**
  * Open a page at its address, wait until it has gone quiet, and say what went
@@ -234,7 +251,7 @@ export async function takenOver(page, address, { language, answers = 200, ends =
     return count;
   }, BOUNDARY.source);
 
-  const found = [...errors];
+  const found = [...errors, ...(await languageKept(page))];
   if (response.status() >= 300 && response.status() < 400) found.push(`sent on to ${response.headers().location}: the address was expected to answer where it was asked`);
   else if (response.status() !== answers) found.push(`answered ${response.status()}: the address was expected to answer ${answers}`);
   const stands = new URL(page.url());
@@ -244,4 +261,228 @@ export async function takenOver(page, address, { language, answers = 200, ends =
   }
   if (held < served) found.push(`drawn again: React holds ${held} of the ${served} parts the document was served with`);
   return found;
+}
+
+// ── The walk along the links ─────────────────────────────────────────────────
+
+/** How long a link is given to lead where it says. */
+const ARRIVAL = 10_000;
+/** How long nothing is asked for before a page is taken to have gone quiet. */
+const QUIET = 100;
+/** How long a request is waited for. The end of one that was dropped with its document is not always told. */
+const PATIENCE = 3_000;
+/** What a page is made of. A film it plays may be asked for as long as the page is open. */
+const PARTS = ['document', 'script', 'stylesheet', 'font', 'fetch', 'xhr'];
+
+/**
+ * Where the router keeps the place a page was left at. The place of a document
+ * that was loaded is kept under its address (base/entry/root.tsx).
+ */
+const PLACES = 'react-router-scroll-positions';
+
+/** The language an address stands under, by its first part, or undefined for one that names none. */
+const languageOf = (address) => site.locales.find((name) => address.split(/[/?#]/)[1] === name);
+
+/**
+ * The links that lead to a page of the site in this tab: those of the open
+ * page, or of a document as it is served. A file (a path that ends in an
+ * extension), a place on the page itself and an address of another host are
+ * none of them. `way` says which link of the page it is: where it stands in
+ * the document, how it is dressed and what it leads to.
+ *
+ * `wanted` is clicked too, the way a reader does it, from the foot of the
+ * page: a move that does not begin at the top of the next page shows. The
+ * click is the document's own, since a menu that is folded away holds links
+ * as well.
+ * @param {import('@playwright/test').Page} page
+ * @param {{ wanted?: string, html?: string }} [of]
+ * @returns {Promise<Array<{ way: string, href: string }>>}
+ */
+const linksOf = (page, { wanted, html } = {}) =>
+  page.evaluate(
+    ({ sought, served }) => {
+      const links = [];
+      const from = served === undefined ? document : new DOMParser().parseFromString(served, 'text/html');
+      for (const link of from.querySelectorAll('a[href]')) {
+        const written = link.getAttribute('href');
+        const { origin, pathname, search, hash } = new URL(written, window.location.href);
+        if (origin !== window.location.origin || written.startsWith('#') || /\.[a-z0-9]+$/i.test(pathname)) continue;
+        if (link.hasAttribute('download') || !['', '_self'].includes(link.getAttribute('target') ?? '')) continue;
+        const above = [];
+        for (let node = link.parentElement; node && node !== from.body; node = node.parentElement) above.unshift(node.localName);
+        const way = `${above.join('>')} ${link.getAttribute('class') ?? ''} ${written}`;
+        if (way === sought && !links.some((other) => other.way === way)) {
+          window.scrollTo(0, document.documentElement.scrollHeight);
+          // After this call has answered: a link may load a document, which ends the one that was asked.
+          setTimeout(() => link.click(), 0);
+        }
+        links.push({ way, href: `${pathname}${search}${hash}` });
+      }
+      return links;
+    },
+    { sought: wanted, served: html }
+  );
+
+/**
+ * Follow the links a page draws, each once, and say which of them does not
+ * lead where it is drawn to lead. An empty answer is a page whose links all
+ * do.
+ *
+ * A link says an address, and a click on it ends at that address: whether the
+ * router moves in place or the browser loads a document is the site's own
+ * business, and so is what the page there holds. What is held to is the
+ * address of the tab, and that the page that stands there is the one the site
+ * serves at that address: its language and its title are those of the
+ * document. The new page is seen from its top, unless the link names a place
+ * on it, and going back ends at the page the link stands on. A link to the
+ * page that is open leaves the visitor's history as long as it was. The place
+ * a document was left at is kept under its whole address: the same page in
+ * two languages is two documents, and neither takes the other's place.
+ *
+ * `before` are the pages whose links other tests follow: a link one of their
+ * documents holds, the same in every way, is left to them. The menu of a
+ * layout is drawn on every page of it, and following it once says all there
+ * is to say.
+ *
+ * Each step waits for what the page still asks for. A reader is slower than
+ * that, and a browser drops the requests of a page that is left while they
+ * are on their way. What a document writes about its dropped requests while
+ * another takes its place is not held against it. A move in place leaves no
+ * document, and everything that is written on the way counts. (What a page
+ * writes while it is loaded is followed where it is opened, see takenOver.)
+ *
+ * What a page draws only after something is done on it (an answer to a
+ * question, a menu that is built when it is opened) is not seen: the walk
+ * knows no page, and so not what to do on one.
+ * @param {import('@playwright/test').Page} page
+ * @param {string} address
+ * @param {{ before: string[] }} walk
+ * @returns {Promise<string[]>}
+ */
+export async function linksFollowed(page, address, { before }) {
+  const { errors } = heard.get(base.info());
+  const found = [];
+
+  const asked = new Map();
+  let last = Date.now();
+  page.on('request', (request) => PARTS.includes(request.resourceType()) && asked.set(request, Date.now()));
+  for (const over of ['requestfinished', 'requestfailed']) {
+    page.on(over, (request) => {
+      if (asked.delete(request)) last = Date.now();
+    });
+  }
+  const quiet = async () => {
+    last = Date.now();
+    const until = last + ARRIVAL;
+    const waiting = () => [...asked.values()].some((since) => Date.now() - since < PATIENCE);
+    while (Date.now() < until && (waiting() || Date.now() - last < QUIET)) await page.waitForTimeout(QUIET / 4);
+  };
+  /** Do something that may lead to another document, and forget what was written while one took the place of the other. */
+  const moved = async (move) => {
+    const written = errors.length;
+    await page.evaluate(() => void (window.sameDocument = true));
+    const answer = await move();
+    if (!(await page.evaluate(() => window.sameDocument === true))) errors.length = written;
+    return answer;
+  };
+  const open = async () => {
+    await page.goto(address);
+    await page.waitForLoadState('networkidle');
+  };
+  /** The document the site serves at an address, or an empty text where no page answers. */
+  const served = async (at) => {
+    const response = await page.request.get(at, { maxRedirects: 0 });
+    return response.status() === 200 ? response.text() : '';
+  };
+  const titleOf = (html) => page.evaluate((text) => new DOMParser().parseFromString(text, 'text/html').title, html);
+  /** Wait until the tab shows the page of an address. Null when it came to that, or else where the tab stands. */
+  const strayed = async (at, title, top = false) => {
+    const arrived = await page
+      .waitForFunction(
+        (sought) =>
+          `${window.location.pathname}${window.location.search}${window.location.hash}` === sought.at &&
+          document.title === sought.title &&
+          document.documentElement.lang === sought.language &&
+          (!sought.top || window.scrollY === 0),
+        { at, title, top, language: languageOf(at) },
+        { timeout: ARRIVAL }
+      )
+      .then(() => true, () => false);
+    await page.waitForLoadState('load');
+    await quiet();
+    if (arrived) return null;
+    return page.evaluate(
+      () =>
+        `the tab stands at ${window.location.pathname}${window.location.search}${window.location.hash}, in ${document.documentElement.lang}, titled "${document.title}", ${Math.round(window.scrollY)} pixels down`
+    );
+  };
+
+  await open();
+  const elsewhere = new Set();
+  for (const other of before) for (const { way } of await linksOf(page, { html: await served(other) })) elsewhere.add(way);
+  const own = await titleOf(await served(address));
+  const links = await linksOf(page);
+  // The first page is the home page, which leads into the site. Another may stand alone.
+  if (before.length === 0 && links.length === 0) found.push(`${address} draws no link to a page of the site`);
+
+  const followed = new Set();
+  for (const { way, href } of links) {
+    if (elsewhere.has(way) || followed.has(way)) continue;
+    followed.add(way);
+    const said = `the link to ${href} on ${address}`;
+    if (!languageOf(href)) {
+      found.push(`${said} names no language: a page stands under one`);
+      continue;
+    }
+    const title = await titleOf(await served(href));
+    if (!title) {
+      found.push(`${said} names no page: the site serves none there`);
+      continue;
+    }
+    // A part of the page may be drawn after the page itself is.
+    const until = Date.now() + ARRIVAL;
+    const drawn = async () => (await linksOf(page)).some((link) => link.way === way);
+    while (!(await drawn()) && Date.now() < until) await page.waitForTimeout(QUIET);
+    const length = await page.evaluate(() => window.history.length);
+    if (!(await drawn())) {
+      found.push(`${said} is not drawn any more once the visitor has come back to the page`);
+      await open();
+      continue;
+    }
+    if (href === address) {
+      await linksOf(page, { wanted: way });
+      // Nothing but time shows that a click on it was answered.
+      await quiet();
+      const left = await strayed(href, title);
+      const longer = (await page.evaluate(() => window.history.length)) - length;
+      if (left) found.push(`${said}, the page that is open, leaves it: ${left}`);
+      if (longer !== 0) found.push(`${said}, the page that is open, adds ${longer} to the visitor's history`);
+      if (left) await open();
+      continue;
+    }
+    const astray = await moved(async () => {
+      await linksOf(page, { wanted: way });
+      return strayed(href, title, !href.includes('#'));
+    });
+    if (astray) {
+      found.push(`${said} does not lead to "${title}", at its top: ${astray}`);
+      await open();
+      continue;
+    }
+    // Back as the reader's button takes it, whether the page before is still
+    // in this document or in one of its own. Where it leads is asked next.
+    const lost = await moved(async () => {
+      await page.evaluate(() => void setTimeout(() => window.history.back(), 0));
+      return strayed(address, own);
+    });
+    if (lost) {
+      found.push(`going back after ${said} does not end at that page: ${lost}`);
+      await open();
+    }
+  }
+  const places = await page.evaluate((name) => Object.keys(JSON.parse(window.sessionStorage.getItem(name) ?? '{}')), PLACES);
+  for (const place of places.filter((name) => name.startsWith('/') && !languageOf(name))) {
+    found.push(`the place a document was left at is kept as ${place}, which names no language`);
+  }
+  return [...found, ...errors, ...(await languageKept(page))];
 }
