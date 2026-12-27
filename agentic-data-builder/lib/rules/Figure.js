@@ -31,9 +31,9 @@
 // The three are read from the body as they are written there, each on one
 // line, and written as they are: what is markdown in them is markdown in the
 // text. A picture with no address or no words for what it shows, and a value
-// given between braces ({…}) whatever it holds, stop the run: the text would
-// name a picture it cannot describe, or leave out one the page shows, and
-// nothing would say so. The size the tag gives is for the page's layout and
+// given between braces ({…}) whatever it holds, stop the run, as they do for
+// every rule (transform.js): the text would name a picture it cannot describe,
+// or leave out one the page shows, and nothing would say so. The size the tag gives is for the page's layout and
 // is not read.
 
 /** @typedef {import('../types.js').MdxProps} MdxProps */

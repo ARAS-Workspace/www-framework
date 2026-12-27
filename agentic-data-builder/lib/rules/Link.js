@@ -26,7 +26,7 @@
 // Rule: <Link to="/x">…</Link> (react-router) and raw <a href="…">…</a> →
 // a plain markdown link `[text](target)`. The link text is the recursive
 // plain-text content of the node (buttons and other JSX wrappers included).
-// When the target is an expression (not a string), the text alone is emitted.
+// A target that is put together between braces stops the run (transform.js).
 // A link without a text is named by its target: a path of the site as a
 // markdown link, since a path between angle brackets is no link in markdown.
 

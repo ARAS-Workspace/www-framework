@@ -30,9 +30,14 @@
  * A prop value extracted from an MDX JSX attribute.
  * - `string`          → literal attribute (`prop="x"`)
  * - `true`            → boolean attribute (`prop`)
- * - `{ expression }`  → JS expression attribute (`prop={…}`), raw source text
+ * - an object         → JS expression attribute (`prop={…}`): `expression` is
+ *                       its source text, `estree` the same as a tree, and
+ *                       `value` the data it is where it is data written in
+ *                       the body (a list, an object), undefined otherwise.
+ *                       A rule that asks for such a prop and reads none of
+ *                       the three stops the run.
  *
- * @typedef {string | true | { expression: string }} RulePropValue
+ * @typedef {string | true | { expression: string, estree: any, value: unknown }} RulePropValue
  */
 
 /**
@@ -62,14 +67,15 @@
  * @property {Map<string,string>} imports        Imported identifier → import path.
  * @property {Map<string,unknown>} exports        `export const` name → literal value.
  * @property {(id: string) => string|null} resolve  Imported identifier → transformed Markdown, or null.
- * @property {(id: string) => string|null} dispatch  Identifier → its registered rule's Markdown, or null.
+ * @property {(id: string) => string} dispatch  Identifier → what a tag of that name is written as: its rule's Markdown, or the line of a component no rule writes.
  * @property {(tag: string) => RuleFn|null} ruleOf  Tag → the builder's own rule for it, or null: for a rule of a site whose component wraps one every site has.
  */
 
 /**
  * A component rule: turns a component into agentic Markdown text. A rule takes
- * of the three what it needs.
- * @typedef {(props: MdxProps, node: RuleNode, context: RuleContext) => string} RuleFn
+ * of the three what it needs. It gives null where its component has nothing to
+ * say, and an empty text stops the run.
+ * @typedef {(props: MdxProps, node: RuleNode, context: RuleContext) => string | null} RuleFn
  */
 
 /**

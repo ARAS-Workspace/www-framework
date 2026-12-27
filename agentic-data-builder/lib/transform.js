@@ -36,13 +36,10 @@ import remarkStringify from 'remark-stringify';
 import { visit, SKIP } from 'unist-util-visit';
 import { getRule, ownEntry } from './registry.js';
 import { ICONS, nameOf, rule as CarbonIcons } from './rules/CarbonIcons.js';
+import { wordsOf } from './rules/_shared/mdast-text.js';
 
-/** MDX plumbing nodes dropped from the output (mdxjsEsm handled separately). */
-const DROP_TYPES = new Set([
-  'mdxFlowExpression', // {/* block comment */} / {expression}
-  'mdxTextExpression', // inline {expression}
-  'yaml', // frontmatter
-]);
+/** What a body puts between braces among its words: a comment, or an expression. */
+const EXPRESSION_TYPES = new Set(['mdxFlowExpression', 'mdxTextExpression']);
 
 /** JSX component nodes that are dispatched to a rule. */
 const JSX_TYPES = new Set(['mdxJsxFlowElement', 'mdxJsxTextElement']);
@@ -54,8 +51,15 @@ const JSX_TYPES = new Set(['mdxJsxFlowElement', 'mdxJsxTextElement']);
  */
 const UNWRAP_TAGS = new Set(['div', 'span', 'section']);
 
-/** Default import statements: `import Name from './path'`. */
-const IMPORT_RE = /import\s+([A-Za-z_$][\w$]*)\s+from\s+['"]([^'"]+)['"]/g;
+/**
+ * The line that stands for a component no rule writes, in the language of the
+ * text. A language without one here gets the English line.
+ * @type {Record<string, (tag: string) => string>}
+ */
+const FALLBACK = {
+  en: (tag) => `> [${tag}] interactive component — see the live page.`,
+  tr: (tag) => `> [${tag}] interaktif bileşen — canlı sayfaya bakın.`,
+};
 
 /** How deep import-following may recurse (circular-import backstop). */
 const MAX_DEPTH = 6;
@@ -99,7 +103,7 @@ function estreeToValue(node) {
       return obj;
     }
     case 'TemplateLiteral':
-      return node.quasis.map((q) => q.value.cooked).join('');
+      return node.expressions.length === 0 ? node.quasis[0].value.cooked : undefined;
     default:
       return undefined;
   }
@@ -126,45 +130,111 @@ function collectExports(node, exportsMap) {
 }
 
 /**
- * The icons a body takes from Carbon's package: the tag the body draws → the
- * name the package gives the icon. The two differ where the body renames it
- * (`import { Link as LinkIcon }`). An icon is the one component whose import
- * says which rule writes it: many are named as other components are. The
- * imports are read from the tree, so a line of code a page quotes is none.
+ * What a body imports, read from its tree: a line of code a page quotes is no
+ * import.
+ *
+ * `defaults` are the parts of the page, name → path (`import First from
+ * './parts/first.tr.mdx'`), which a rule follows. `icons` are those the body
+ * takes from Carbon's package, the tag the body draws → the name the package
+ * gives the icon. The two differ where the body renames it (`import { Link as
+ * LinkIcon }`). An icon is the one component whose import says which rule
+ * writes it: many are named as other components are.
  * @param {any} tree
- * @returns {Map<string, string>}
+ * @returns {{ defaults: Map<string, string>, icons: Map<string, string> }}
  */
-function iconsOf(tree) {
+function importsOf(tree) {
+  const defaults = new Map();
   const icons = new Map();
   for (const node of tree.children) {
     if (node.type !== 'mdxjsEsm') continue;
     for (const stmt of node.data?.estree?.body ?? []) {
-      if (stmt.type !== 'ImportDeclaration' || stmt.source.value !== ICONS) continue;
+      if (stmt.type !== 'ImportDeclaration') continue;
       for (const taken of stmt.specifiers) {
-        if (taken.type === 'ImportSpecifier') icons.set(taken.local.name, taken.imported.name);
+        if (taken.type === 'ImportDefaultSpecifier') defaults.set(taken.local.name, stmt.source.value);
+        if (taken.type === 'ImportSpecifier' && stmt.source.value === ICONS) icons.set(taken.local.name, taken.imported.name);
       }
     }
   }
-  return icons;
+  return { defaults, icons };
 }
 
 /**
- * Flatten an mdast JSX node's attributes into a plain props object.
- * @param {Array<object>} [attributes]
- * @returns {import('./types.js').MdxProps}
+ * The props a tag is given, and a check to make once its rule has read them.
+ *
+ * A value the body writes out (title="…") is its text. One between braces is
+ * an object that holds the expression. A rule that is made for such a value
+ * reads what the object holds. One that is not takes it for a text or for a
+ * value that is not given, and the page would show what the text lacks. So
+ * the check stops the run on a value that was asked for and not read, and on
+ * props handed on by a spread, which no rule can see.
+ * @param {any} node
+ * @returns {{ props: import('./types.js').MdxProps, check: () => void }}
  */
-function attributesToProps(attributes = []) {
+function readProps(node) {
+  const attributes = node.attributes ?? [];
+  /** @type {Set<string>} */
+  const unread = new Set();
   // Cast the empty literal on the initializer so it types as MdxProps (a Record)
   // from the start, rather than the narrower `{}` the IDE otherwise infers.
   const props = /** @type {import('./types.js').MdxProps} */ ({});
   for (const attr of attributes) {
-    if (attr.type !== 'mdxJsxAttribute') continue; // skip {...spread}
+    if (attr.type !== 'mdxJsxAttribute') continue; // a spread: see the check
     if (attr.value == null) props[attr.name] = true;
     else if (typeof attr.value === 'string') props[attr.name] = attr.value;
-    else if (attr.value.type === 'mdxJsxAttributeValueExpression')
-      props[attr.name] = { expression: attr.value.value };
+    else {
+      const { name, value: { value: expression, data } } = attr;
+      const estree = data?.estree?.body?.[0]?.expression ?? null;
+      const read = (/** @type {unknown} */ held) => {
+        unread.delete(name);
+        return held;
+      };
+      const given = {
+        get expression() { return read(expression); },
+        get estree() { return read(estree); },
+        get value() { return read(estreeToValue(estree)); },
+      };
+      let asked = false;
+      Object.defineProperty(props, name, {
+        enumerable: true,
+        get() {
+          if (!asked) unread.add(name);
+          asked = true;
+          return given;
+        },
+      });
+    }
   }
-  return props;
+  return {
+    props,
+    check() {
+      if (attributes.some((/** @type {any} */ attr) => attr.type !== 'mdxJsxAttribute')) throw new Error(`${node.name}: its props are handed on by a spread, and not written in the body`);
+      for (const name of unread) throw new Error(`${node.name}: its ${name} is not a text written in the body`);
+    },
+  };
+}
+
+/**
+ * What a rule writes for a tag. A rule that gives no text stops the run: its
+ * component would be gone from the text, and nothing would say so. One whose
+ * component has nothing to say gives null, and the tag leaves no residue.
+ * @param {import('./types.js').RuleFn} rule
+ * @param {any} node
+ * @param {RuleContext} context
+ * @returns {string}
+ */
+function writeBy(rule, node, context) {
+  const { props, check } = readProps(node);
+  let text;
+  try {
+    text = rule(props, node, context);
+  } catch (error) {
+    check(); // A value the rule could not read says more than what followed from it.
+    throw error;
+  }
+  check();
+  if (text === null) return '';
+  if (typeof text !== 'string' || text.trim() === '') throw new Error(`${node.name}: its rule gives no text (null is how a rule says that there is none)`);
+  return text;
 }
 
 /**
@@ -172,7 +242,7 @@ function attributesToProps(attributes = []) {
  * @param {object} node
  * @param {RuleContext} context
  * @param {TransformOptions} options
- * @param {Map<string, string>} icons  The icons of the body (iconsOf).
+ * @param {Map<string, string>} icons  The icons of the body (importsOf).
  * @returns {string}
  */
 function renderComponent(node, context, { rules, onUnknown, onOwn, onNameless }, icons) {
@@ -184,10 +254,9 @@ function renderComponent(node, context, { rules, onUnknown, onOwn, onNameless },
   const rule = getRule(node.name, rules);
   const own = ownEntry(node.name, rules);
   if (own !== null && onOwn) onOwn(own);
-  const props = attributesToProps(node.attributes);
-  if (rule) return rule(props, node, context);
+  if (rule) return writeBy(rule, node, context);
   if (onUnknown) onUnknown(node.name);
-  return `> [${node.name}] interactive component — see the live page.`;
+  return (FALLBACK[context.locale ?? 'en'] ?? FALLBACK.en)(node.name);
 }
 
 /**
@@ -195,14 +264,17 @@ function renderComponent(node, context, { rules, onUnknown, onOwn, onNameless },
  * each JSX component for its rule's Markdown. Rules get a context that can
  * resolve imported components (import-following) and read exported literals.
  *
- * @param {TransformOptions & { imports?: Map<string,string> }} [options]
+ * @param {TransformOptions} [options]
  */
 function agenticRules(options = {}) {
   const sourceDir = options.sourcePath ? path.dirname(path.resolve(options.sourcePath)) : null;
-  const imports = options.imports ?? new Map();
+  /** @type {Map<string, string>} */
+  const imports = new Map();
   /** @type {Map<string, unknown>} */
   const exportsMap = new Map();
   const depth = options.depth ?? 0;
+  /** @type {Map<string, string>} */
+  let icons = new Map();
 
   /** @type {RuleContext} */
   const context = {
@@ -225,20 +297,12 @@ function agenticRules(options = {}) {
         depth: depth + 1,
       }).trim();
     },
-    // Render an identifier through its registered rule, as if it were a bare
-    // <Identifier /> tag. Lets container rules (ContentTabs) hand non-MDX tab
-    // content — plain React components — to the registry instead of losing it.
+    // Write an identifier as a bare <Identifier /> tag of the body would be
+    // written. Lets container rules (ContentTabs) hand non-MDX tab content —
+    // plain React components — to the registry instead of losing it. One that
+    // no rule writes is named, and stands in the text as the line of such a tag.
     dispatch(id) {
-      const rule = getRule(id, options.rules);
-      if (!rule) {
-        // What a tab holds and no rule writes is a component left without a
-        // rule, as a tag of the body is.
-        if (options.onUnknown) options.onUnknown(id);
-        return null;
-      }
-      const own = ownEntry(id, options.rules);
-      if (own !== null && options.onOwn) options.onOwn(own);
-      return rule({}, { type: 'mdxJsxFlowElement', name: id, attributes: [], children: [] }, context);
+      return renderComponent({ type: 'mdxJsxFlowElement', name: id, attributes: [], children: [] }, context, options, icons);
     },
     // The builder's own rule for a tag, whatever the site's rules hold. A
     // rule of the site calls it where its component hands the props it is
@@ -253,7 +317,9 @@ function agenticRules(options = {}) {
   };
 
   return (/** @type {object} */ tree) => {
-    const icons = iconsOf(tree);
+    const taken = importsOf(tree);
+    icons = taken.icons;
+    for (const [name, from] of taken.defaults) imports.set(name, from);
     visit(tree, (node, index, parent) => {
       if (!parent || index == null) return undefined;
 
@@ -262,9 +328,19 @@ function agenticRules(options = {}) {
         parent.children.splice(index, 1);
         return index;
       }
-      if (DROP_TYPES.has(node.type)) {
-        parent.children.splice(index, 1);
+      if (node.type === 'yaml') {
+        parent.children.splice(index, 1); // frontmatter
         return index;
+      }
+      if (EXPRESSION_TYPES.has(node.type)) {
+        const words = wordsOf(node);
+        if (words === '') {
+          parent.children.splice(index, 1);
+          return index;
+        }
+        const text = { type: 'text', value: words };
+        parent.children[index] = node.type === 'mdxTextExpression' ? text : { type: 'paragraph', children: [text] };
+        return SKIP;
       }
       if (JSX_TYPES.has(node.type)) {
         // HTML containers are layout, not content: unwrap and keep visiting.
@@ -299,17 +375,13 @@ function agenticRules(options = {}) {
  * @returns {string}
  */
 export function transformMdx(source, options = {}) {
-  // Pre-collect imports from the raw source (position-independent) for import-following.
-  const imports = new Map();
-  for (const m of source.matchAll(IMPORT_RE)) imports.set(m[1], m[2]);
-
   // noinspection JSValidateTypes
   const file = unified()
     .use(remarkParse)
     .use(remarkFrontmatter, ['yaml'])
     .use(remarkGfm)
     .use(remarkMdx)
-    .use(agenticRules, { ...options, imports })
+    .use(agenticRules, options)
     .use(remarkStringify, {
       bullet: '-',
       fences: true,
