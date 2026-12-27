@@ -55,9 +55,11 @@ function expandContentRoute(rawRoute, componentDir) {
  * Parse src/router/index.tsx and build a route → absolute page-directory map.
  *
  * The router is the single authority for route ↔ page directory. Only lazy
- * page components are mapped; statically imported wrappers like MainLayout are
- * skipped, because pass 1 records only `const X = lazy(() => import('…'))`
- * declarators.
+ * page components are mapped (`const X = lazy(() => import('…'))`). A route
+ * with routes beneath it is a layout, and the one at `*` is the not-found page:
+ * neither is a page of its own. Any other route whose page is taken another way
+ * stops the reader. The browser would draw it, and no tool would know it: it
+ * would have no document, no line in the site map and no test.
  *
  * Import → directory resolution (every page is a bare directory import
  * resolved via its own index.tsx):
@@ -195,9 +197,23 @@ function readRouter(routerPath, srcRoot) {
         routePage.set(raw, { component: componentFile.get(elementName), content: dir });
       }
     }
-    if (children) {
-      for (const c of children) if (c?.type === 'ObjectExpression') walk(c, curPath);
+    if (!children && curPath !== '*' && !curPath.endsWith('/*') && !(elementName && componentDir.has(elementName))) {
+      throw new Error(
+        `src/router/index.tsx: the route ${raw} draws ${elementName ? `<${elementName}>` : 'nothing that is written there'}, which is no page the build knows: a page is taken with lazy(() => import('@pages/…')) and stands in the route's element`
+      );
     }
+    if (children) for (const c of children) entry(c, curPath);
+  };
+
+  /**
+   * One entry of a list of routes. One that is not written out there (a
+   * spread, a name) would be passed by without a word.
+   * @param {any} node
+   * @param {string} parentPath
+   */
+  const entry = (node, parentPath) => {
+    if (node?.type !== 'ObjectExpression') throw new Error(`src/router/index.tsx: an entry of the route table under ${parentPath || '/'} is not written out there: the build reads the routes from the file`);
+    walk(node, parentPath);
   };
 
   traverse(ast, {
@@ -205,13 +221,13 @@ function readRouter(routerPath, srcRoot) {
       if (p.node.callee?.name !== 'createBrowserRouter') return;
       const arr = p.node.arguments[0];
       if (arr?.type !== 'ArrayExpression') return;
-      for (const el of arr.elements) if (el?.type === 'ObjectExpression') walk(el, '');
+      for (const el of arr.elements) entry(el, '');
     },
     // The table as an exported array of its own, apart from the call that
     // makes the browser's router from it.
     VariableDeclarator(p) {
       if (p.node.id?.name !== 'routes' || p.node.init?.type !== 'ArrayExpression') return;
-      for (const el of p.node.init.elements) if (el?.type === 'ObjectExpression') walk(el, '');
+      for (const el of p.node.init.elements) entry(el, '');
     },
   });
 

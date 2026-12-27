@@ -56,8 +56,15 @@ const site = readSite(ROOT);
 // them would get some of its texts again, and keep an older one beside them.
 // So the pages are read first, and nothing is generated for a site that has
 // such a page.
+const readRoutes = () => {
+  try {
+    return buildRouteMap(path.join(ROOT, 'src/router/index.tsx'), path.join(ROOT, 'src'));
+  } catch (error) {
+    return die(error.message);
+  }
+};
 const half = [];
-for (const [route, dir] of buildRouteMap(path.join(ROOT, 'src/router/index.tsx'), path.join(ROOT, 'src'))) {
+for (const [route, dir] of readRoutes()) {
   const bodies = site.locales.map((locale) => path.join(dir, fileIn('index', locale, 'mdx')));
   const lacking = bodies.filter((file) => !existsSync(file));
   if (lacking.length > 0 && lacking.length < bodies.length) {

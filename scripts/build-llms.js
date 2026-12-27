@@ -123,7 +123,15 @@ function fullHeader(locale, pageCount) {
   ].join('\n');
 }
 
-const routeMap = buildRouteMap(path.join(ROOT, 'src/router/index.tsx'), path.join(ROOT, 'src'));
+/** The pages of the site, by their routes. A route table that cannot be read stops the build here. */
+const readRoutes = () => {
+  try {
+    return buildRouteMap(path.join(ROOT, 'src/router/index.tsx'), path.join(ROOT, 'src'));
+  } catch (error) {
+    return die(error.message);
+  }
+};
+const routeMap = readRoutes();
 
 // Every page is read before anything is copied: a page that ships its text
 // in some languages, or a text that names no language of the site, stops the

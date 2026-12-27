@@ -27,7 +27,7 @@
  * record of identity (a page's or a post's meta.json, the site's seo.json)
  * is one file that holds a block for each language.
  *
- * Twelve things are checked, each reported under its own name:
+ * Thirteen things are checked, each reported under its own name:
  *
  *   1. the shared modules take nothing of the site, and the site nothing of
  *      its pages
@@ -43,6 +43,7 @@
  *  10. a file named with a language stands once for each language
  *  11. no name is a language alone, and none leaves the language out
  *  12. a record of identity holds every language
+ *  13. a file named with a language is taken as that language's
  *
  * A rule that finds nothing to judge does not hold: a tree without a lang
  * file fails the sixth check, and a tree without a file named with a
@@ -123,6 +124,7 @@ const RULES = {
   10: 'a file named with a language stands once for each language',
   11: 'no name is a language alone, and none leaves the language out',
   12: 'a record of identity holds every language',
+  13: "a file named with a language is taken as that language's",
 };
 const RULE_COUNT = Object.keys(RULES).length;
 
@@ -639,6 +641,55 @@ for (const { dir, stem, ext, written } of FAMILIES.values()) {
   if (record !== RECORD && record !== path.posix.basename(IDENTITY)) continue;
   found[12].add(`${dir} holds ${written.map((language) => `${stem}.${language}.${ext}`).join(', ')}: a record of identity is one ${record} with a block for each language`);
 }
+
+// 13. A file named with a language is taken as that language's. A body that
+// stands under the other language's key draws the wrong text on a page whose
+// address, title and llms text are right, and nothing else says so. Where the
+// file that takes it is named with a language itself (index.tr.mdx), the two
+// are the same. Everywhere else the place it is put says the language: the
+// name of the import (tr, faqTr, trFlag), and the key of the table (tr: …)
+// that the import or its name stands under.
+const languageIn = (file) => {
+  const parts = path.posix.basename(file).split('.');
+  return parts.length > 2 && LANGUAGES.includes(parts.at(-2)) ? parts.at(-2) : null;
+};
+/** The language a name says: all of it, its last word or its first. */
+const languageSaid = (name) =>
+  LANGUAGES.find((language) => {
+    const word = language[0].toUpperCase() + language.slice(1);
+    return name === language || name.endsWith(word) || new RegExp(`^${language}[A-Z]`).test(name);
+  }) ?? null;
+const IMPORTED_AS = /^[ \t]*import\s+(?:type\s+)?([^'";]*?)\sfrom\s*['"]([^'"\n]+)['"]/gm;
+const KEY_BEFORE = /([\w$]+)\s*:\s*(?:lazy\(\s*)?(?:\(\s*\)\s*=>\s*)?$/;
+let bound = 0;
+for (const importer of FILES) {
+  if (!['.ts', '.tsx', '.mdx'].includes(path.posix.extname(importer))) continue;
+  const text = importer.endsWith('.mdx') ? withoutFences(read(importer)) : read(importer);
+  const own = languageIn(importer);
+  for (const [, names, specifier] of text.matchAll(IMPORTED_AS)) {
+    const language = languageIn(follow(importer, specifier)?.file ?? '');
+    if (language === null) continue;
+    bound += 1;
+    if (own !== null) {
+      if (own !== language) found[13].add(`${importer} takes ${specifier}, which is in ${language}`);
+      continue;
+    }
+    const name = names.replace(/^\*\s+as\s+/, '').trim();
+    if (languageSaid(name) !== language) found[13].add(`${importer} takes ${specifier} as ${name}, a name that does not say ${language}`);
+    for (const [, key] of text.matchAll(new RegExp(`\\b(${LANGUAGES.join('|')})\\s*:\\s*${name.replace(/\$/g, '\\$')}(?![\\w$])`, 'g'))) {
+      if (key !== language) found[13].add(`${importer} puts ${specifier} under ${key}`);
+    }
+  }
+  if (importer.endsWith('.mdx')) continue;
+  for (const call of text.matchAll(TAKES_ON_DEMAND)) {
+    const language = languageIn(follow(importer, call[1])?.file ?? '');
+    if (language === null) continue;
+    bound += 1;
+    const key = own ?? text.slice(0, call.index).match(KEY_BEFORE)?.[1] ?? 'no language';
+    if (key !== language) found[13].add(`${importer} loads ${call[1]} under ${key}`);
+  }
+}
+if (FAMILIES.size > 0 && bound === 0) found[13].add('no file named with a language is taken by name: the rule has nothing to hold');
 
 // ── What is known, and the verdict ───────────────────────────────────────────
 
