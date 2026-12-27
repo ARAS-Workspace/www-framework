@@ -30,6 +30,10 @@ Her sitenin kökünde durur ve üç dalı getirir.
 
 Betik her koştuğunda şunları da yapar:
 
+- Bir klasör sitenin gösterdiği commit'te durmuyorsa bunu yazar. Klasörün dalı
+  geri alınmaz: sitenin eski bir commit'ine geçildiğinde klasörler o commit'in
+  gösterdiğinden ileride durur. Son satırlar siteyi o günkü haliyle gösteren
+  komutu verir.
 - Her klasörü kendi dalına oturtur. Orada attığınız commit o dala girer.
 - Klonu, `git pull` ortak parçaları da getirecek biçimde ayarlar.
 - Gösterdiği ortak commit'ler GitHub'da yokken sitenin itilmesini engeller.

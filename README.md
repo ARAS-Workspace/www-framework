@@ -31,6 +31,10 @@ It stands in the root of every site and brings the three branches.
 
 Each run also does the following:
 
+- It says when a folder does not stand on the commit the site names. The branch
+  of a folder is not taken back: after an earlier commit of the site is checked
+  out, the folders stand further on than that commit names. The last lines give
+  the command that shows the site as it was.
 - It puts each folder on its branch, so a commit made there goes onto that
   branch.
 - It sets the clone so that `git pull` brings the shared parts along.
