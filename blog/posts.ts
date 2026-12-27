@@ -46,12 +46,12 @@ export interface PostRegistry {
    */
   getPost: (slug: string | undefined) => BlogPostMeta | undefined;
   /**
-   * Lazy MDX body for a post, falling back to the body in the site's default
-   * language when a post has not been translated.
+   * Lazy MDX body of a post in a language, from the body of that language
+   * and from no other.
    *
    * @param slug   - The post's slug
-   * @param locale - Preferred language
-   * @returns The lazy component, or `null` when the post has no body at all.
+   * @param locale - The language of the page
+   * @returns The lazy component, or `null` when there is no such body.
    */
   getPostBody: (slug: string, locale: Locale) => LazyExoticComponent<ComponentType> | null;
 }

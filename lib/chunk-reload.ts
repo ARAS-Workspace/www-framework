@@ -18,6 +18,11 @@
  * reach the router's error page rather than leave a dead screen behind a
  * spinner.
  *
+ * A document that is being left loses its parts too: the browser drops what
+ * it was still asking for, and Firefox tells the page so before the next one
+ * is there. A reload would take the place of the move the reader asked for,
+ * so nothing is reloaded then.
+ *
  * This protects a tab only if its entry chunk already contains it — that is,
  * from the deploy after the one that ships it.
  */
@@ -26,6 +31,18 @@
 const RETRY_WINDOW_MS = 10 * 60 * 1000;
 
 const STORAGE_PREFIX = 'chunk-reload:';
+
+/**
+ * How long a document counts as being left once a move to another one has
+ * begun. A move that comes to nothing (a download, a stop) leaves the page
+ * open, and it is a page like any other again after this.
+ */
+const LEAVING_MS = 10 * 1000;
+
+/** What is read here of the Navigation API. TypeScript's own library does not name it. */
+interface Moves {
+  addEventListener(type: 'navigate', listener: (event: { destination: { sameDocument: boolean } }) => void): void;
+}
 
 type Decision = { reload: true } | { reload: false; reason: string };
 
@@ -69,7 +86,20 @@ function decide(key: string): Decision {
  * the first lazy route is reached.
  */
 export function installChunkReloadGuard(): void {
+  // Asked of the Navigation API, which tells every move as it begins, the
+  // browser's Back among them. A browser without it is never told, and
+  // reloads there too.
+  let leftAt = -Infinity;
+  (window as Window & { navigation?: Moves }).navigation?.addEventListener('navigate', (event) => {
+    if (!event.destination.sameDocument) leftAt = Date.now();
+  });
+
   window.addEventListener('vite:preloadError', (event) => {
+    if (Date.now() - leftAt < LEAVING_MS) {
+      console.warn('[chunk-reload] not reloading: the page is being left', event.payload);
+      return;
+    }
+
     // Being offline is a different failure wearing the same symptom, and
     // reloading would trade an error page that explains itself for the
     // browser's offline screen. `onLine === false` is only ever a definite no;

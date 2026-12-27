@@ -41,8 +41,8 @@ export const beforeAdoption = (): boolean => !adopted;
  * A document is written once, at build time, from one route, and the
  * application's first render in the browser has to be the render that
  * document was. The address the document is opened at is not always that
- * route: the not-found document is one file, served for every address no
- * page stands behind. So what is drawn from the route (the mark on a menu,
+ * route: the not-found document of a language and a theme is served for
+ * every address no page stands behind. So what is drawn from the route (the mark on a menu,
  * the link to the page in another language) is drawn, the first time, from
  * the route the document was rendered from, and follows the router once the
  * document is taken over.

@@ -38,6 +38,10 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const renderCountRef = useRef(0);
+  // Whether the diagram still stands on the page. The library draws over
+  // several turns, and a reader who leaves in the middle of them takes the
+  // place it draws into away: what is left of the drawing ends there.
+  const mountedRef = useRef(false);
 
   const [loadingState, setLoadingState] = useState<LoadingState>('loading');
   const [errorMessage, setErrorMessage] = useState<string>('');
@@ -57,6 +61,13 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
   const MOBILE_BREAKPOINT = 672;
 
   const [isMobile, setIsMobile] = useState(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const mq = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT}px)`);
@@ -167,6 +178,7 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
       retries++;
     }
 
+    if (!mountedRef.current) return;
     if (!containerRef.current) {
       console.error('Container ref not ready after retries');
       setErrorMessage(t.error.containerNotReady);
@@ -193,6 +205,7 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
         containerRef.current.innerHTML = svg;
 
         await new Promise((resolve) => setTimeout(resolve, 50));
+        if (!mountedRef.current) return;
 
         const svgElement = containerRef.current.querySelector('svg');
         if (!svgElement) {
@@ -222,6 +235,7 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
         setLoadingState('success');
       }
     } catch (error) {
+      if (!mountedRef.current) return;
       console.error('Mermaid rendering error:', error);
 
       let message = t.error.renderFailed;
