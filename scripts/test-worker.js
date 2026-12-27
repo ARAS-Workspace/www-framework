@@ -272,6 +272,11 @@ function expect(cond, detail) {
 }
 
 const header = (r, name) => r.headers.get(name) || '';
+// What the worker says an answer varies on. In front of a site's own domain
+// Cloudflare adds `accept-encoding` to an answer it compresses: that is the
+// platform's word, not the worker's.
+const varies = (r) =>
+  header(r, 'vary').split(/,\s*/).filter((name) => name.toLowerCase() !== 'accept-encoding').join(', ');
 
 // What a test reads: a document, a text or a file. An answer that sends on
 // carries nothing, and a test that looked into it for what must not be there
@@ -347,7 +352,7 @@ async function run() {
       expect(themeOf(r) === LIGHT, `${locale}: the document is in the ${themeOf(r)} theme`);
       expect(header(r, 'content-language') === locale, `${locale}: Content-Language ${header(r, 'content-language')}`);
       expect(header(r, 'cache-control') === 'no-cache', `${locale}: Cache-Control ${header(r, 'cache-control')}`);
-      expect(header(r, 'vary') === 'Accept, Cookie', `${locale}: Vary ${header(r, 'vary')}`);
+      expect(varies(r) === 'Accept, Cookie', `${locale}: Vary ${header(r, 'vary')}`);
     }
   });
 
@@ -477,7 +482,7 @@ async function run() {
         expect(header(r, 'content-type').startsWith('text/markdown'), `/${locale}${name}: ${header(r, 'content-type')}`);
         expect(header(r, 'content-language') === locale, `/${locale}${name}: Content-Language ${header(r, 'content-language')}`);
         expect(header(r, 'cache-control') === 'no-cache', `/${locale}${name}: Cache-Control ${header(r, 'cache-control')}`);
-        expect(header(r, 'vary') === 'Accept, Cookie', `/${locale}${name}: Vary ${header(r, 'vary')}`);
+        expect(varies(r) === 'Accept, Cookie', `/${locale}${name}: Vary ${header(r, 'vary')}`);
         expect(!/^\s*<!doctype/i.test(r.body), `/${locale}${name}: the body is an HTML document`);
         bodies.add(sha(r.body));
       }
@@ -1006,7 +1011,7 @@ async function run() {
       expect(r.status === 404, `${locale}: status ${r.status}`);
       expect(header(r, 'content-type').startsWith('text/html'), `${locale}: ${header(r, 'content-type')}`);
       expect(header(r, 'cache-control') === 'no-store', `${locale}: Cache-Control ${header(r, 'cache-control')}`);
-      expect(header(r, 'vary') === 'Accept, Cookie', `${locale}: Vary ${header(r, 'vary')}`);
+      expect(varies(r) === 'Accept, Cookie', `${locale}: Vary ${header(r, 'vary')}`);
       expect(langOf(r) === locale, `${locale}: the document is in ${langOf(r)}`);
       expect(themeOf(r) === LIGHT, `${locale}: the document is in the ${themeOf(r)} theme`);
       expect(header(r, 'content-language') === locale, `${locale}: Content-Language ${header(r, 'content-language')}`);
