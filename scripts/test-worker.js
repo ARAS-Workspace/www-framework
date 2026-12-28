@@ -27,11 +27,11 @@
  * is served there and nowhere else. Every other spelling of that address is
  * sent on to it in one step: the address without a language, the one with
  * the parameter the language once stood in, another letter case, a slash at
- * the end, the name of the page's file. A path with no page and no file
- * behind it answers 404 (the application's not-found document for a person,
- * plain text for a machine) and is not sent on. An address the site sends on
- * leads to its page, and no step of a page's address is left without an
- * answer.
+ * the end or two in a row, the name of the page's file. A path with no page
+ * and no file behind it answers 404 (the application's not-found document for
+ * a person, plain text for a machine) and is not sent on. An address the site
+ * sends on leads to its page, and no step of a page's address is left without
+ * an answer.
  *
  * One section holds what a search engine is told: the address a document
  * names for itself, the site map and what the worker serves at that address
@@ -443,6 +443,34 @@ async function run() {
         const asked = `${at(locale, route)}/`;
         expectSentOn(await probe(asked), asked, at(locale, route));
       }
+    }
+  });
+
+  await test('two slashes in a row are a second spelling of the address, wherever they stand in it', async () => {
+    for (const locale of LOCALES) {
+      for (const route of ROUTES.filter((name) => name !== '/')) {
+        const address = at(locale, route);
+        for (const asked of [`/${address}`, `/${locale}/${route}`, address.replaceAll('/', '//'), `${address}//`]) {
+          expectSentOn(await probe(asked), asked, address);
+        }
+      }
+    }
+    // Every other second spelling is put right in the same step.
+    for (const [asked, location] of [
+      ['//', at(DEFAULT, '/')],
+      [`//${OTHER}`, at(OTHER, '/')],
+      [`/${PAGE}`, at(DEFAULT, PAGE)],
+      [`/${PAGE}?locale=${OTHER}&page=2`, `${at(OTHER, PAGE)}?page=2`],
+      [`//${OTHER.toUpperCase()}/${PAGE}/`, at(OTHER, PAGE)],
+      ['//llms.txt', '/llms.txt'],
+      [`//${OTHER}//llms-full.txt`, `/${OTHER}/llms-full.txt`],
+    ]) {
+      expectSentOn(await probe(asked), asked, location);
+    }
+    // One that names no page is a miss, and is not sent on.
+    for (const asked of [`//${UNKNOWN}`, `/${OTHER}//${UNKNOWN}`, `//${UNKNOWN}//${OTHER}`]) {
+      const r = await read(asked);
+      expect(r.status === 404, `${asked}: status ${r.status}`);
     }
   });
 

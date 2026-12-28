@@ -16,7 +16,9 @@
  * What is held to is what reaches Cloudflare. A visitor who is asked first
  * has nothing sent there until they accept, and nothing at all once they
  * decline. One who is not asked is measured from the start, and stops being
- * so once they say no. Whatever they said holds in the next document too.
+ * so once they say no, in every tab of the site. Whatever they said holds in
+ * the next document too, and the privacy notice names what the browser keeps
+ * of it.
  *
  * A visit is measured at the site's own address alone, so the pages are
  * opened there: every request to it is answered from the server under test,
@@ -28,7 +30,10 @@
  * site has to let it do: it finds its own tag and reports to Cloudflare's
  * address, with the token the tag carries. A report that is cut off because the
  * page is left is no error of the page. One that is refused is missed where the
- * reports are counted.
+ * reports are counted. Where the question is what a no ends, the script stood in
+ * for reports as Cloudflare's does: at every move, and once more as the page is
+ * left. A browser does not show the tests what it sends then, so the script's
+ * two ways out are watched in the page itself.
  *
  * A site that measures no visits draws no question, and has one test.
  */
@@ -40,6 +45,37 @@ const START = '/';
 const SCRIPT = 'https://static.cloudflareinsights.com/beacon.min.js';
 const REPORT = 'https://cloudflareinsights.com/cdn-cgi/rum';
 const STAND_IN = `fetch('${REPORT}', { method: 'POST', mode: 'no-cors', body: document.querySelector('script[data-cf-beacon]').getAttribute('data-cf-beacon') }).catch(() => {});`;
+/** One that reports by a beacon at every move and as its page is hidden or left, and by a request beside it. */
+const FULL = `{
+  const token = document.querySelector('script[data-cf-beacon]').getAttribute('data-cf-beacon');
+  const report = () => {
+    navigator.sendBeacon('${REPORT}', new Blob([token], { type: 'application/json' }));
+    const request = new XMLHttpRequest();
+    request.open('POST', '${REPORT}');
+    request.send(token);
+  };
+  const { pushState } = history;
+  history.pushState = function (...state) { report(); return pushState.apply(this, state); };
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && report());
+  window.addEventListener('pagehide', report);
+  report();
+}`;
+/** Writes down each report that gets out of a page: what the browser keeps of the answer then, and the page it came from. It lets none leave the machine. */
+const WATCH = `{
+  const REPORTS = '${new URL(REPORT).origin}';
+  const write = (address) => {
+    if (new URL(address, location.href).origin !== REPORTS) return false;
+    localStorage.setItem('watched', JSON.stringify([...JSON.parse(localStorage.getItem('watched') ?? '[]'), (localStorage.getItem('measurement') ?? 'none') + ' ' + location.pathname]));
+    return true;
+  };
+  const { sendBeacon } = navigator;
+  navigator.sendBeacon = (address, data) => write(address) || sendBeacon.call(navigator, address, data);
+  const { open, send } = XMLHttpRequest.prototype;
+  XMLHttpRequest.prototype.open = function (method, address, ...rest) { this.address = address; return open.call(this, method, address, ...rest); };
+  XMLHttpRequest.prototype.send = function (body) { if (!write(this.address)) send.call(this, body); };
+}`;
+/** An address of the site that is not its own: a preview. */
+const PREVIEW = 'https://preview.example.pages.dev';
 const MARK = /<meta name="measurement" content="[^"]*">/g;
 
 const test = base.extend({
@@ -51,7 +87,8 @@ const test = base.extend({
     /** What reached Cloudflare, in the order it did: the script, and the token of each report. */
     const sent = [];
     let word = 'asked';
-    await context.route(`${ORIGIN}/**`, async (route) => {
+    let script = STAND_IN;
+    await context.route((url) => [ORIGIN, PREVIEW].includes(url.origin), async (route) => {
       const url = new URL(route.request().url());
       const response = await route.fetch({ url: `${baseURL}${url.pathname}${url.search}`, maxRedirects: 0 });
       if (!(response.headers()['content-type'] ?? '').includes('text/html')) return route.fulfill({ response });
@@ -61,7 +98,7 @@ const test = base.extend({
     });
     await context.route('https://static.cloudflareinsights.com/**', (route) => {
       sent.push(route.request().url());
-      return route.fulfill({ contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body: STAND_IN });
+      return route.fulfill({ contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body: script });
     });
     await context.route('https://cloudflareinsights.com/**', (route) => {
       sent.push(`${route.request().url()} ${JSON.parse(route.request().postData() ?? '{}').token}`);
@@ -98,6 +135,13 @@ const test = base.extend({
         await leave(() => page.goto(page.url()));
       },
       quiet,
+      /** From here on the script reports as Cloudflare's does, and what gets out of a page is written down. */
+      watch: async () => {
+        script = FULL;
+        await context.addInitScript(WATCH);
+      },
+      /** Each report that got out, in the order they did: the answer the browser kept then, and the page it came from. */
+      watched: () => page.evaluate(() => JSON.parse(localStorage.getItem('watched') ?? '[]')),
       /** The title of a page, as its document is served. */
       titleOf: async (address) => {
         const html = await (await page.request.get(`${baseURL}${address}`)).text();
@@ -244,16 +288,85 @@ if (MEASUREMENT === null) {
     });
   }
 
-  test('at an address that is not the site\'s own the question is asked and nothing is sent', async ({ page, site, listening }) => {
-    // The server under test answers here by itself, so the word in the document is its own.
-    await page.goto(at(LOCALES[0], START));
-    await settled(page);
+  test('a no lets nothing more out, not even as the page is left for it', async ({ site, listening }) => {
+    await site.watch();
+    await site.open(LOCALES[0], 'unasked');
+    await expect.poll(site.watched, 'what was sent before the no').toContain(`none ${at(LOCALES[0], START)}`);
     await site.choice.click();
-    await site.question.locator('button').last().click();
-    await expect(site.question).toHaveCount(0);
-    await page.reload();
-    await settled(page);
-    expect(site.sent, 'what was sent from another address').toEqual([]);
+    await site.leave(() => site.question.locator('button').first().click());
+    await expect(site.tag).toHaveCount(0);
+    await site.again();
+    expect((await site.watched()).filter((report) => report.startsWith('no ')), 'what was sent after the no').toEqual([]);
     expect(listening, 'what the page wrote or threw').toEqual([]);
   });
+
+  test('an answer given in one tab holds in the others, and in a page that is come back to', async ({ context, page, site, listening }) => {
+    await site.watch();
+    await site.open(LOCALES[0], 'unasked');
+    await expect.poll(site.watched, 'what was sent before the no').toContain(`none ${at(LOCALES[0], START)}`);
+    const other = await context.newPage();
+    await other.goto(page.url());
+    await settled(other);
+    const answer = async (which) => {
+      await other.locator('.measurement-choice').click();
+      const button = other.locator('.measurement-question button')[which]();
+      if (which === 'first') await Promise.all([other.waitForEvent('load'), button.click()]);
+      else await button.click();
+      await settled(other);
+    };
+    await answer('first');
+    // This tab holds the script. The visitor goes on in it, and it says how things stand.
+    await expect(site.tag).toHaveCount(1);
+    await site.choice.click();
+    const stands = site.question.locator('.measurement-question__state');
+    const off = await stands.innerText();
+    await site.question.locator('a').click();
+    await page.waitForURL(`${ORIGIN}${at(LOCALES[0], MEASUREMENT.notice)}`);
+    await site.quiet();
+    expect((await site.watched()).filter((report) => report.startsWith('no ')), 'what this tab sent after the no in the other').toEqual([]);
+    // A yes there lets the reports of this tab out again, and adds no second script.
+    await answer('last');
+    await expect(stands, 'how things stand here after the yes in the other').not.toHaveText(off);
+    await page.evaluate(() => history.pushState(null, '', '#moved'));
+    await expect.poll(async () => (await site.watched()).includes(`yes ${at(LOCALES[0], MEASUREMENT.notice)}`), 'what this tab sent after the yes in the other').toBe(true);
+    await expect(site.tag).toHaveCount(1);
+    // A page that lay in the browser's memory while the answer changed hears no event of the storage.
+    const before = (await site.watched()).length;
+    await page.evaluate(() => {
+      localStorage.setItem('measurement', 'no');
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    });
+    await expect(stands, 'how things stand in a page that was come back to').toHaveText(off);
+    await page.evaluate(() => history.pushState(null, '', '#moved-again'));
+    expect((await site.watched()).slice(before), 'what a page that was come back to sent after the no').toEqual([]);
+    expect(listening, 'what the page wrote or threw').toEqual([]);
+  });
+
+  test('the privacy notice names what the browser keeps of an answer', async ({ page, site }) => {
+    await site.open(LOCALES[0]);
+    const before = await page.evaluate(() => Object.keys(localStorage));
+    await site.question.locator('button').first().click();
+    const kept = await page.evaluate((known) => Object.keys(localStorage).filter((name) => !known.includes(name)), before);
+    expect(kept, 'the names the answer is kept under').toHaveLength(1);
+    for (const language of LOCALES) {
+      await page.goto(`${ORIGIN}${at(language, MEASUREMENT.notice)}`);
+      await site.quiet();
+      await expect(page.locator('main code', { hasText: new RegExp(`^${kept[0]}$`) }).first(), `the notice in ${language} names ${kept[0]}`).toBeVisible();
+    }
+  });
+
+  for (const [where, address] of [['the server under test', ''], ['a preview', PREVIEW]]) {
+    test(`at an address that is not the site's own the question is asked and nothing is sent: ${where}`, async ({ page, site, listening }) => {
+      // The server under test answers at its own address by itself, so the word in the document is its own.
+      await page.goto(`${address}${at(LOCALES[0], START)}`);
+      await settled(page);
+      await site.choice.click();
+      await site.question.locator('button').last().click();
+      await expect(site.question).toHaveCount(0);
+      await page.reload();
+      await settled(page);
+      expect(site.sent, 'what was sent from another address').toEqual([]);
+      expect(listening, 'what the page wrote or threw').toEqual([]);
+    });
+  }
 }

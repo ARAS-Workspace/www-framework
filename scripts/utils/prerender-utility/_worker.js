@@ -60,8 +60,9 @@ const fileIn = __FILE_IN__;
 //
 // Every second spelling of an address is answered in one step, with the
 // address of the page as it is written everywhere: the language in lower
-// case, the route as the router names it, no slash at the end, no parameter
-// of the language. The rest of the query goes with it as it came.
+// case, the route as the router names it, one slash between its parts and
+// none at the end, no parameter of the language. The rest of the query goes
+// with it as it came.
 //
 // The worker knows the site's pages. The build bakes the list of prerendered
 // routes in (ROUTES, next to the locales and themes), so a path either names a
@@ -389,16 +390,18 @@ export default {
     // its start, else in the old address of a text's file, else in the old
     // parameter. `asked` is the language of the answer: that one, or the
     // default. `own` says the address is written as the site writes it (a
-    // language in lower case, no old parameter, no slash at the end), so what
-    // stands there is served and not sent on.
-    const named = readLanguage(url.pathname);
-    const oldFile = named.locale === null ? readOldFile(url.pathname) : null;
+    // language in lower case, no old parameter, no slash at the end, no two in
+    // a row), so what stands there is served and not sent on.
+    const single = url.pathname.replace(/\/{2,}/g, '/');
+    const named = readLanguage(single);
+    const oldFile = named.locale === null ? readOldFile(single) : null;
     const old = readOldParameter(url.search);
     const pathname = oldFile?.path ?? named.path;
     const meant = named.locale ?? oldFile?.locale ?? old.locale;
     const asked = meant ?? DEFAULT_LOCALE;
     const slashed = url.pathname.length > 1 && url.pathname.endsWith('/');
-    const own = named.locale !== null && named.written && !old.asked && !slashed;
+    const doubled = single !== url.pathname;
+    const own = named.locale !== null && named.written && !old.asked && !slashed && !doubled;
     const theme = detectTheme(request);
 
     // ── 1. llms endpoints ────────────────────────────────────────────────────
@@ -411,17 +414,15 @@ export default {
     // language. A miss is an explicit text 404 — falling through would
     // answer a .txt address with a document no agent can read as text — and
     // no address is sent on to a text that is not there.
-    const whole = pathname.replace(/^\/+/, '/');
-    if (whole === '/llms.txt' || whole === '/llms-full.txt') {
+    if (pathname === '/llms.txt' || pathname === '/llms-full.txt') {
       // Served where the address is written as the site writes it: under a
       // language, or at the root with nothing else in it.
-      const written = pathname === whole;
-      const atRoot = meant === null && !old.asked && written;
-      const md = await tryServeMarkdown(env, url, asked, '/', whole === '/llms.txt' ? 'llms' : 'llms-full');
+      const atRoot = meant === null && !old.asked && !doubled;
+      const md = await tryServeMarkdown(env, url, asked, '/', pathname === '/llms.txt' ? 'llms' : 'llms-full');
       if (!md) return plainNotFound();
-      if ((own && written) || atRoot) return md;
+      if (own || atRoot) return md;
       // The old parameter with no language of the site in it names the root file.
-      return sendTo(`${meant !== null ? `/${asked}` : ''}${whole}${old.rest}`, 308);
+      return sendTo(`${meant !== null ? `/${asked}` : ''}${pathname}${old.rest}`, 308);
     }
     if (pathname.endsWith('/llms.txt')) {
       const page = resolveRoute(pathname.replace(/\/llms\.txt$/, ''));
@@ -441,8 +442,8 @@ export default {
     // Asked once, before anything touches the asset store. A second spelling
     // of a page's address is sent to the page, and so is an address the site
     // lists: in one step, under the language, the rest of the query kept. A
-    // page asked for without a language, with the old parameter, or with a
-    // slash at its end is a second spelling too.
+    // page asked for without a language, with the old parameter, with a slash at
+    // its end or with two in a row is a second spelling too.
     const resolved = resolveRoute(pathname);
     if (resolved && 'redirect' in resolved) return sendTo(addressIn(asked, resolved.redirect) + old.rest, resolved.status);
     if (resolved && (!own || pathname !== resolved.route)) return sendTo(addressIn(asked, resolved.route) + old.rest, 308);
