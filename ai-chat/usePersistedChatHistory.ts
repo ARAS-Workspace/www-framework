@@ -183,7 +183,7 @@ function writeConversation(names: StorageNames, key: string, context: ApiMessage
 /**
  * @param storageKey - The name the page gives the chat for its history (see
  *   `storageNames`).
- * @example const { readHistoryItems, readApiContext, addTurn } = usePersistedChatHistory('my-site-agent');
+ * @example const { readHistoryItems, readApiContext, addTurn } = usePersistedChatHistory('my-site-chat');
  */
 export const usePersistedChatHistory = (storageKey: string): UsePersistedChatHistoryReturn => {
   // Two plain texts, so that the effect and the callbacks below can name what

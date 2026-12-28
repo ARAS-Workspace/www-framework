@@ -45,7 +45,7 @@ const CARBON_THEME: Record<AppTheme, CarbonTheme> = {
 };
 
 /**
- * The site agent, in-page.
+ * The AI assistant of the site, in-page.
  *
  * Three things make this more than a chat box wrapper:
  *
@@ -66,7 +66,7 @@ const CARBON_THEME: Record<AppTheme, CarbonTheme> = {
  * The part of the worker's error envelope this client reads.
  *
  * Three refusals are states rather than failures — the history no longer
- * verifies, the conversation is full, or the agent has no capacity left — and
+ * verifies, the conversation is full, or the assistant has no capacity left — and
  * they are told apart by `type`, not by status. A refusal can arrive either as
  * a status or, once the worker has opened the stream, as an `error` event
  * inside it; both are read the same way. `details` carries the
@@ -90,9 +90,10 @@ interface WorkerErrorBody {
  * Carbon AI Chat only ships a fixed set of dayjs locales and Turkish is not
  * among them; passing `tr` logs a warning and falls back anyway. The setting
  * governs date and number formatting only — the UI language comes from the
- * strings we pass — so map to the supported code explicitly.
+ * strings we pass — so map to a supported code explicitly. British English
+ * writes the time of a message as Turkish does, on a clock of 24 hours.
  */
-const carbonLocale = (locale: string): string => (locale === 'tr' ? 'en' : locale);
+const carbonLocale = (locale: string): string => (locale === 'tr' ? 'en-gb' : locale);
 
 /** Structural copy — strips the frozen prototypes Carbon hands back. */
 const plainCopy = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -119,8 +120,8 @@ let conversationHalted = false;
 
 /**
  * Refusals that end the conversation rather than inviting another attempt: the
- * history no longer verifies, the conversation reached its length, or the agent
- * has no capacity. They arrive either as a status or, when the worker has
+ * history no longer verifies, the conversation reached its length, or the
+ * assistant has no capacity. They arrive either as a status or, when the worker has
  * already opened the stream, as an `error` event inside it — so both paths test
  * against this list.
  */
@@ -165,7 +166,7 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
   const [sessionToken, setSessionToken] = useState<string | null>(() => readSession());
   const [gateError, setGateError] = useState<string | null>(null);
   // Set when the worker refuses on a state rather than a fault: the history no
-  // longer verifies, the conversation is full, or the agent has no capacity
+  // longer verifies, the conversation is full, or the assistant has no capacity
   // left. The transcript stays readable and the composer closes.
   const [halted, setHaltedState] = useState(() => conversationHalted);
   const setHalted = useCallback((value: boolean): void => {
@@ -499,7 +500,7 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
           }
           // Three refusals are states, not faults: this conversation cannot be
           // continued (its history no longer verifies, or it reached its
-          // length), or the agent has no capacity left. None of them is
+          // length), or the assistant has no capacity left. None of them is
           // worth retrying, so the composer closes and the message says why.
           // Nothing is erased here — clearing a conversation is the visitor's
           // to do, through "New conversation" in the header.
