@@ -1,6 +1,12 @@
 import React, { createContext, useContext, type ReactNode } from 'react';
 import type { Locale } from '@shared/i18n';
 
+/** The size of a picture, in pixels. */
+export interface ImageSize {
+  width: number;
+  height: number;
+}
+
 export interface SiteConfig {
   name: string;
   title: string;
@@ -18,6 +24,8 @@ export interface SiteConfig {
     github?: string | null;
   };
   defaultImage: string;
+  /** The size of that picture, in pixels. */
+  defaultImageSize: ImageSize;
   logo: string;
 }
 

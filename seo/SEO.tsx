@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
-import { resolveSiteConfig, useSeoConfig } from './seoConfig';
+import { resolveSiteConfig, useSeoConfig, type ImageSize } from './seoConfig';
 import { generateTitle, generateUrl, generateImageUrl } from './seo-utils';
 import { createSchemaContext, resolveSchemas, type Schema } from './schema';
 import { addressIn, useLocale, type Locale } from '@shared/i18n';
@@ -11,6 +11,8 @@ export interface SEOProps {
   description?: string;
   image?: string;
   path?: string;
+  /** The size of the picture. A page that names a picture names its size too. */
+  imageSize?: ImageSize;
   type?: 'website' | 'article';
   noIndex?: boolean;
   /** The structured data of the page: schemas, each built from the context `SEO` makes. */
@@ -21,6 +23,7 @@ const SEO: React.FC<SEOProps> = ({
   title,
   description,
   image,
+  imageSize,
   path,
   type = 'website',
   noIndex = false,
@@ -39,6 +42,9 @@ const SEO: React.FC<SEOProps> = ({
   const asked = path || pathname;
   const route = asked.length > 1 ? asked.replace(/\/+$/, '') : asked;
   const fullImage = generateImageUrl(siteConfig, image);
+  // The picture of the site holds its name, and the picture of a page its title.
+  const imageAlt = image ? fullTitle : siteConfig.name;
+  const { width, height } = image ? (imageSize ?? {}) : siteConfig.defaultImageSize;
   const robotsContent = noIndex ? 'noindex, nofollow' : 'index, follow';
 
   // A page has one address in each language: its route under the language's
@@ -74,6 +80,13 @@ const SEO: React.FC<SEOProps> = ({
     { property: 'og:title', content: fullTitle },
     { property: 'og:description', content: finalDescription },
     { property: 'og:image', content: fullImage },
+    ...(width && height
+      ? [
+          { property: 'og:image:width', content: String(width) },
+          { property: 'og:image:height', content: String(height) },
+        ]
+      : []),
+    { property: 'og:image:alt', content: imageAlt },
     { property: 'og:site_name', content: siteConfig.name },
     { property: 'og:locale', content: siteConfig.locale },
     ...altOgLocales.map((content) => ({ property: 'og:locale:alternate', content })),
@@ -82,7 +95,7 @@ const SEO: React.FC<SEOProps> = ({
     { name: 'twitter:title', content: fullTitle },
     { name: 'twitter:description', content: finalDescription },
     { name: 'twitter:image', content: fullImage },
-  ], [fullTitle, finalDescription, canonicalUrl, fullImage, type, robotsContent, noIndex, locale, siteConfig, altOgLocales]);
+  ], [fullTitle, finalDescription, canonicalUrl, fullImage, imageAlt, width, height, type, robotsContent, noIndex, locale, siteConfig, altOgLocales]);
 
   const links = useMemo(() => (noIndex ? [] : [
     { rel: 'canonical', href: canonicalUrl },

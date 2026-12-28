@@ -35,7 +35,7 @@ import { useSyncExternalStore } from 'react';
 
 interface ActiveSession {
   token: string;
-  /** When the session is given up: its expiry, less the safety margin. */
+  /** When the session is given up, by the visitor's own clock: its expiry, less the safety margin. */
   usableUntil: number;
 }
 
@@ -92,6 +92,23 @@ export const useSessionState = (): SessionState => useSyncExternalStore(onSessio
 const EXPIRY_MARGIN_MS = 60_000;
 
 /**
+ * How long the session lasts from now. The token says when the worker issued
+ * it, so the two times that are compared are both the worker's, and the clock
+ * of the visitor has no part in it: one that is twenty minutes ahead would put
+ * the end of every session in the past. A token that does not say is measured
+ * against the visitor's clock.
+ */
+function lifetimeOf(token: string, expiresAt: number): number {
+  try {
+    const { iat } = JSON.parse(atob(token.split('.')[0].replace(/-/g, '+').replace(/_/g, '/'))) as { iat?: unknown };
+    if (typeof iat === 'number') return expiresAt - iat * 1000;
+  } catch {
+    // Not a token of the worker's form.
+  }
+  return expiresAt - Date.now();
+}
+
+/**
  * The margin, never more than half of what the session was given.
  *
  * A fixed margin quietly assumes the worker hands out long sessions. Shorten
@@ -101,9 +118,8 @@ const EXPIRY_MARGIN_MS = 60_000;
  * spins forever without the chat ever opening. Scaling the margin down keeps
  * short sessions short but usable.
  */
-function usableUntil(expiresAt: number): number {
-  const lifetime = expiresAt - Date.now();
-  return expiresAt - Math.min(EXPIRY_MARGIN_MS, Math.floor(lifetime / 2));
+function usableFor(lifetime: number): number {
+  return lifetime - Math.min(EXPIRY_MARGIN_MS, Math.floor(lifetime / 2));
 }
 
 function drop(): void {
@@ -114,21 +130,20 @@ function drop(): void {
 
 /**
  * Store a freshly issued session, and hand it to whoever waits for one.
- * Returns false when the token is unusable on arrival: a lifetime of zero, or a
- * clock far enough out of step that its expiry is already past. Nothing is
- * stored in that case, and the caller has to report it rather than solve the
- * challenge again, because solving it again would produce another token just as
- * dead.
+ * Returns false when the token is unusable on arrival: a lifetime of zero.
+ * Nothing is stored in that case, and the caller has to report it rather than
+ * solve the challenge again, because solving it again would produce another
+ * token just as dead.
  *
  * @example if (!writeSession(token, expiresAt)) setFailure(message);
  */
 export function writeSession(token: string, expiresAt: number): boolean {
-  const until = usableUntil(expiresAt);
-  if (until <= Date.now()) return false;
+  const usable = usableFor(lifetimeOf(token, expiresAt));
+  if (usable <= 0) return false;
   window.clearTimeout(expiry);
-  active = { token, usableUntil: until };
+  active = { token, usableUntil: Date.now() + usable };
   given = true;
-  expiry = window.setTimeout(drop, until - Date.now());
+  expiry = window.setTimeout(drop, usable);
   const waited = [...waiters];
   waiters.clear();
   for (const hand of waited) hand(token);

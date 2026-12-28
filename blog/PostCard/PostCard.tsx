@@ -50,7 +50,7 @@ const PostCard: React.FC<PostCardProps> = ({ meta, timeZone }) => {
           </time>
         </div>
 
-        <h3 className="post-card__title">{seo.title}</h3>
+        <h2 className="post-card__title">{seo.title}</h2>
         <p className="post-card__excerpt">{seo.description}</p>
 
         {/* Tags are labels, not links — the site has no tag taxonomy. */}

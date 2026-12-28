@@ -21,7 +21,8 @@
  * A document that is being left loses its parts too: the browser drops what
  * it was still asking for, and Firefox tells the page so before the next one
  * is there. A reload would take the place of the move the reader asked for,
- * so nothing is reloaded then.
+ * so nothing is reloaded then. Safari on a phone has no `beforeunload` and may
+ * still reload there, where the address bar takes the reader away.
  *
  * This protects a tab only if its entry chunk already contains it — that is,
  * from the deploy after the one that ships it.
@@ -86,13 +87,17 @@ function decide(key: string): Decision {
  * the first lazy route is reached.
  */
 export function installChunkReloadGuard(): void {
-  // Asked of the Navigation API, which tells every move as it begins, the
-  // browser's Back among them. A browser without it is never told, and
-  // reloads there too.
+  // The Navigation API tells every move the page begins and the browser's Back.
+  // Of an address typed over the page, or a bookmark, it says nothing: that
+  // move is told by `beforeunload`, which asks nothing of the reader here.
   let leftAt = -Infinity;
+  const leaving = (): void => {
+    leftAt = Date.now();
+  };
   (window as Window & { navigation?: Moves }).navigation?.addEventListener('navigate', (event) => {
-    if (!event.destination.sameDocument) leftAt = Date.now();
+    if (!event.destination.sameDocument) leaving();
   });
+  window.addEventListener('beforeunload', leaving);
 
   window.addEventListener('vite:preloadError', (event) => {
     if (Date.now() - leftAt < LEAVING_MS) {

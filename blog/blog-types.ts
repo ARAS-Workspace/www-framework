@@ -52,3 +52,6 @@ export interface BlogPostMeta extends BlogPostFile {
  */
 export const coverPath = (meta: BlogPostMeta, locale: Locale): string =>
   `/assets/blog/${meta.slug}/cover.${locale}.png`;
+
+/** The size of a cover: the canvas the site's design draws on (src/local/brand/cover.ts). */
+export const COVER_SIZE = { width: 1200, height: 630 };

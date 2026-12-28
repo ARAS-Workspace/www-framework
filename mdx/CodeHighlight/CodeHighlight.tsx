@@ -10,6 +10,9 @@ import './CodeHighlight.scss';
 const SHIKI_THEME_LIGHT = 'github-light';
 const SHIKI_THEME_DARK = 'github-dark';
 
+/** The comments of the dark theme, 3.05 to 1 on its ground, in a lighter grey: 5.34 to 1. */
+const SHIKI_COLORS = { [SHIKI_THEME_DARK]: { '#6a737d': '#959da5' } };
+
 const SHIKI_LANGS = [
   'python',
   'typescript',
@@ -79,7 +82,11 @@ const CodeHighlightInner: React.FC<CodeHighlightProps> = ({ code, lang = 'text' 
       .then((highlighter) => {
         const loaded = highlighter.getLoadedLanguages() as string[];
         const safeLang = loaded.includes(lang) ? lang : 'text';
-        const result = highlighter.codeToHtml(code, { lang: safeLang, theme: getShikiTheme() });
+        const result = highlighter.codeToHtml(code, {
+          lang: safeLang,
+          theme: getShikiTheme(),
+          colorReplacements: SHIKI_COLORS,
+        });
         setHtml(result);
       })
       .catch(() => {

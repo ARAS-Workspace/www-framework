@@ -158,7 +158,9 @@
 
 // A label is a paragraph inside the diagram, and the page's paragraph rule
 // (.mdx-content p) reaches it. Mermaid measures the boxes with the diagram's
-// own type, so the label takes its type and its colour from the diagram.
+// own type, so the label takes its type from the diagram, and its colour too.
+// The words on an arrow take the colour of the page's text: the dark theme of
+// Mermaid sets them in a grey that is too faint on the ground it gives them.
 .mermaid-container,
 .mermaid-fullscreen-modal {
   .nodeLabel p,
@@ -167,6 +169,10 @@
     font: inherit;
     letter-spacing: inherit;
     color: inherit;
+  }
+
+  .edgeLabel p {
+    color: var(--cds-text-primary);
   }
 }
 

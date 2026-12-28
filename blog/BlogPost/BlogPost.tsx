@@ -21,7 +21,7 @@ import { MDXPageRenderer } from '@shared/mdx/MDXPageRenderer';
 import { LoadingSpinner } from '@shared/ui/LoadingSpinner';
 import { toISO } from '@shared/lib/date-helpers';
 import { formatBlogDate } from '../blog-helpers';
-import { coverPath, type BlogPostMeta } from '../blog-types';
+import { COVER_SIZE, coverPath, type BlogPostMeta } from '../blog-types';
 import en from './lang.en.json';
 import tr from './lang.tr.json';
 import './BlogPost.scss';
@@ -61,6 +61,7 @@ const BlogPost: React.FC<BlogPostProps> = ({ meta, body: Body, schemas, timeZone
         description={seo.description}
         path={`/blog/${meta.slug}`}
         image={coverPath(meta, locale)}
+        imageSize={COVER_SIZE}
         schemas={schemas}
       />
 
