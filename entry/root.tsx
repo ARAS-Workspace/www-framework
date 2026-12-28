@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { Outlet, ScrollRestoration, useHref, useLocation, type Location, type RouteObject } from 'react-router-dom';
 import { useAdoption } from '@shared/lib/useDocumentRoute';
+import { MeasurementProvider } from '@shared/measurement';
+import { site } from '@local/site';
 
 /** Where the router keeps the positions in sessionStorage. */
 const POSITIONS = 'react-router-scroll-positions';
@@ -55,6 +57,10 @@ const UNSEEN: CSSProperties = {
  * the new page. And the new page's title is said, in a line out of sight: a
  * browser reads out the title of a document it loads and says nothing of a
  * title that changes under it. At the first load the line stays empty.
+ *
+ * The measurement of the visit stands here too, around the page: the question
+ * a visitor may be asked stays where it is while they move through the site,
+ * and a layout can offer them their choice again (@shared/measurement).
  */
 const Root = () => {
   // From the first commit on, the document is the application's: what was
@@ -117,7 +123,9 @@ const Root = () => {
       <div role="status" aria-live="polite" aria-atomic="true" style={UNSEEN}>
         {told}
       </div>
-      <Outlet />
+      <MeasurementProvider url={site.url} measurement={site.measurement}>
+        <Outlet />
+      </MeasurementProvider>
     </>
   );
 };
