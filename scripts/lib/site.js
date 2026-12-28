@@ -12,6 +12,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { SITE_DIRECTIVES } from './csp.js';
+import { REPORTS_TO } from './measurement.js';
 
 /** The file the site's values stand in, from the repository's root. */
 export const SITE_FILE = 'src/local/site.json';
@@ -29,7 +30,15 @@ export const IDENTITY_FILE = 'src/local/seo/seo.json';
  * @property {string} timeZone  The time zone the dates of the content are written in, by its name in the IANA database.
  * @property {string[]} unlistedRoutes  The routes of the site its site map leaves out. None where the file does not name the value.
  * @property {Redirect[]} redirects  The addresses that are no page and lead to one. None where the file does not name the value.
- * @property {Record<string, string[]>} contentSecurityPolicy  The sources the site adds to the policy of its documents (lib/csp.js), by directive. None where the file does not name the value.
+ * @property {Record<string, string[]>} contentSecurityPolicy  The sources the site adds to the policy of its documents (lib/csp.js), by directive. None where the file does not name the value. A site that measures its visits adds where the script reports to without naming it.
+ * @property {Measurement | null} measurement  How the site measures its visits. Null where the file does not name the value: such a site measures none, and asks nobody.
+ */
+
+/**
+ * The site's own token of Cloudflare Web Analytics, which stands in the page
+ * for everyone to read, and the route of the page that says what is measured.
+ *
+ * @typedef {{ token: string, notice: string }} Measurement
  */
 
 /**
@@ -85,6 +94,19 @@ function readPolicy(named) {
 }
 
 /**
+ * How the site measures its visits, as its file names it.
+ *
+ * @param {any} named
+ * @returns {Measurement | null} null when the file names something else there
+ */
+function readMeasurement(named) {
+  if (named === null || typeof named !== 'object' || Array.isArray(named)) return null;
+  const { token, notice, ...rest } = named;
+  const known = typeof token === 'string' && /^[0-9a-f]{32}$/.test(token) && typeof notice === 'string' && /^\/./.test(notice);
+  return known && Object.keys(rest).length === 0 ? { token, notice } : null;
+}
+
+/**
  * The names of the languages the shared modules carry their text in: the keys
  * of their own file, in the order the file names them.
  *
@@ -132,7 +154,10 @@ export function readSite(root) {
   if (redirects === null) problems.push('redirects does not name addresses under "permanent" and "temporary"');
   const contentSecurityPolicy = readPolicy(site.contentSecurityPolicy ?? {});
   if (contentSecurityPolicy === null) problems.push(`contentSecurityPolicy does not name sources under ${SITE_DIRECTIVES.join(', ')}`);
+  const measurement = site.measurement === undefined ? null : readMeasurement(site.measurement);
+  if (site.measurement !== undefined && measurement === null) problems.push('measurement does not name a token of 32 hexadecimal digits and the route of a notice, and nothing else');
   if (problems.length > 0) throw new Error(`${SITE_FILE}: ${problems.join(', ')}`);
+  const sources = contentSecurityPolicy ?? {};
   return {
     url: site.url,
     locales: languages,
@@ -141,7 +166,8 @@ export function readSite(root) {
     timeZone: site.timeZone,
     unlistedRoutes,
     redirects: redirects ?? [],
-    contentSecurityPolicy: contentSecurityPolicy ?? {},
+    contentSecurityPolicy: measurement ? { ...sources, 'connect-src': [...(sources['connect-src'] ?? []), REPORTS_TO] } : sources,
+    measurement,
   };
 }
 

@@ -23,6 +23,7 @@ import yaml from 'js-yaml';
 import { loadEnv } from 'vite';
 import { contentSecurityPolicy, NONCE_PLACEHOLDER, PERMISSIONS_POLICY } from '../../lib/csp.js';
 import { buildRouteList, buildRoutePages } from '../../lib/route-sources.js';
+import { ASKED_COUNTRIES, ASKED_MARK, UNASKED_MARK } from '../../lib/measurement.js';
 import { addressIn, documentFile, fileIn, isFilePath, readSite, SITE_FILE } from '../../lib/site.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -53,6 +54,7 @@ const MANIFEST_DIR = join(DIST_DIR, '.vite');
  * @property {import('../../lib/site.js').Redirect[]} redirects
  * @property {string[]} preload_fonts
  * @property {string} content_security_policy  With the nonce left as lib/csp.js names it.
+ * @property {boolean} measured  Whether the site measures its visits.
  */
 
 /**
@@ -87,6 +89,8 @@ function loadConfig() {
     if (routes.includes(from)) throw new Error(`${SITE_FILE}: redirects sends ${from} away, which is a route of the site`);
     if (!routes.includes(to)) throw new Error(`${SITE_FILE}: redirects sends ${from} to ${to}, which is no route of the site`);
   }
+  // The question a visitor is asked links to the page that says what is measured.
+  if (site.measurement && !routes.includes(site.measurement.notice)) throw new Error(`${SITE_FILE}: measurement names ${site.measurement.notice} as its notice, which is no route of the site`);
   // The first part of an address is where its language stands. A route or a
   // listed address that begins with the name of one would be read as the
   // home page, or as another page, in that language. And a route that ends
@@ -123,6 +127,7 @@ function loadConfig() {
     // A source the site names by a variable is read from the variables the
     // client build was given (vite build runs in the production mode).
     content_security_policy: contentSecurityPolicy(site.contentSecurityPolicy, loadEnv('production', PROJECT_ROOT, 'VITE_')),
+    measured: site.measurement !== null,
     routes,
   };
 }
@@ -313,6 +318,9 @@ async function prerenderRoute(render, shell, files, fonts, route, locale, theme,
     const links = files.get(`${route}|${locale}`);
     const inHead = [
       ...(rendered.head ? headMarkup(rendered.head) : []),
+      // Written for a visitor who is asked. The worker writes the other word
+      // for one who is not (lib/measurement.js).
+      ...(config.measured ? [ASKED_MARK] : []),
       ...fonts,
       // The nonce of the response goes where the client build writes it too.
       ...(links?.scripts ?? []).map((file) => `<link rel="modulepreload" as="script" crossorigin href="/${file}" nonce="${NONCE_PLACEHOLDER}">`),
@@ -483,6 +491,9 @@ function generateWorker(config) {
     __CONTENT_SECURITY_POLICY__: JSON.stringify(config.content_security_policy),
     __PERMISSIONS_POLICY__: JSON.stringify(PERMISSIONS_POLICY),
     __NONCE_PLACEHOLDER__: JSON.stringify(NONCE_PLACEHOLDER),
+    __ASKED_COUNTRIES__: JSON.stringify(ASKED_COUNTRIES),
+    __ASKED_MARK__: JSON.stringify(ASKED_MARK),
+    __UNASKED_MARK__: JSON.stringify(UNASKED_MARK),
     // The rules a document's file and a text's file are named by, as the
     // functions stand in lib/site.js: the worker asks for a file by the name
     // it was written under.

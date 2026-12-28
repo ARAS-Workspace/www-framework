@@ -1075,6 +1075,45 @@ async function run() {
     expect(nonces.size === 3, `${nonces.size} nonce(s) in three answers`);
   });
 
+  // The measurement of visits (lib/measurement.js). What a document holds of
+  // it is named here in words, and the countries too: the build and the worker
+  // would follow a change of that file together, and nothing would see it.
+  const MARKS = /<meta name="measurement" content="([^"]*)">/g;
+  const marksOf = (body) => [...body.matchAll(MARKS)].map((mark) => mark[1]);
+  const UNMEASURED = 'the site measures no visits';
+
+  await test('a document says once whether its visitor is asked before the visit is measured, and holds no script of the measurement', async () => {
+    for (const page of [...DOCUMENTS, NOWHERE]) {
+      const { body } = await read(page);
+      const marks = marksOf(body);
+      expect(SITE.measurement ? marks.length === 1 && ['asked', 'unasked'].includes(marks[0]) : marks.length === 0, `${page}: says [${marks.join(', ')}]`);
+      expect(!body.includes('cloudflareinsights.com'), `${page}: names the address of the measurement`);
+    }
+  });
+
+  await testIf(SITE.measurement, UNMEASURED, 'the policy of a document lets the measurement report where it does', async () => {
+    const policy = header(await read(at(DEFAULT, '/')), 'content-security-policy');
+    const reached = policy.match(/connect-src ([^;]*)/)?.[1].split(' ') ?? [];
+    expect(reached.includes('https://cloudflareinsights.com'), `connect-src ${reached.join(' ')}`);
+  });
+
+  // Read from the site's file as it is written, and not through the reader
+  // the build takes it from: what that one left out, the policy above would
+  // leave out as well.
+  const ADDED = Object.entries(JSON.parse(readFileSync(path.join(ROOT, 'src/local/site.json'), 'utf8')).contentSecurityPolicy ?? {});
+
+  await testIf(ADDED.length > 0, 'the site adds no source of its own', 'the policy of a document holds every source the site adds', async () => {
+    const policy = header(await read(at(DEFAULT, '/')), 'content-security-policy');
+    const variables = loadEnv('production', ROOT, 'VITE_');
+    for (const [directive, sources] of ADDED) {
+      const held = policy.match(new RegExp(`(?:^|; )${directive} ([^;]*)`))?.[1].split(' ') ?? [];
+      for (const source of sources) {
+        const name = source.match(/^%(\w+)%$/)?.[1];
+        expect(held.includes(name ? new URL(variables[name]).origin : source), `${directive} ${held.join(' ')}: ${source} is not in it`);
+      }
+    }
+  });
+
   section('6. Not found — a 404 for everyone, the app\'s not-found document for a person');
 
   await test('an unknown route under a language is a 404 with the not-found document in that language, never stored', async () => {
@@ -1628,6 +1667,55 @@ async function run() {
       expect(header(r, 'content-language') === locale, `${at(locale, PAGE)}: Content-Language ${header(r, 'content-language')}`);
       const bare = await askOver([...others, documentOf(NOT_FOUND_ROUTE, other, LIGHT)], at(locale, PAGE), IN_DARK);
       expect(bare.status === 404 && bare.body === 'Not Found\n', `${at(locale, PAGE)}: ${bare.status}, ${JSON.stringify(bare.body)}`);
+    }
+  });
+
+  // The country of a request is Cloudflare's own word (request.cf), which no
+  // client can write. It is given to the worker here the way the platform does.
+  const askFrom = async (country, pathname, headers = {}) => {
+    const fetch = async (asked) => {
+      const file = path.join(DIST, new URL(asked.url ?? asked).pathname);
+      return existsSync(file) ? new Response(readFileSync(file), { headers: { 'Content-Type': TYPES[path.extname(file)] } }) : new Response('', { status: 404 });
+    };
+    const request = new Request(ORIGIN + pathname, { headers });
+    if (country !== undefined) Object.defineProperty(request, 'cf', { value: { country } });
+    const res = await worker.fetch(request, { ASSETS: { fetch } });
+    return { status: res.status, headers: res.headers, body: await res.text() };
+  };
+  const ASKED = 'AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO GB CH AX GF GP MF MQ RE YT'.split(' ');
+  const NOT_ASKED = 'TR US CA JP AU RS UA GE AZ RU BA AL MK ME MD GG JE IM GI GL NC PF BL'.split(' ');
+
+  await testIf(SITE.measurement, UNMEASURED, 'a visitor from the European Economic Area, the United Kingdom or Switzerland is asked before the visit is measured', async () => {
+    for (const country of ASKED) {
+      const marks = marksOf((await askFrom(country, at(DEFAULT, PAGE))).body);
+      expect(marks.join() === 'asked', `${country}: [${marks.join(', ')}]`);
+    }
+  });
+
+  await testIf(SITE.measurement, UNMEASURED, 'one from another country is not', async () => {
+    for (const country of NOT_ASKED) {
+      const marks = marksOf((await askFrom(country, at(DEFAULT, PAGE))).body);
+      expect(marks.join() === 'unasked', `${country}: [${marks.join(', ')}]`);
+    }
+  });
+
+  await testIf(SITE.measurement, UNMEASURED, 'one whose country is not known is asked', async () => {
+    for (const country of [undefined, '', 'XX', 'T1', 'tr']) {
+      const marks = marksOf((await askFrom(country, at(DEFAULT, PAGE))).body);
+      expect(marks.join() === 'asked', `${country}: [${marks.join(', ')}]`);
+    }
+  });
+
+  await testIf(SITE.measurement, UNMEASURED, 'every document follows the country, the not-found one too, in each language and theme, and differs in that word alone', async () => {
+    for (const locale of LOCALES) {
+      for (const [address, status] of [[at(locale, '/'), 200], [at(locale, PAGE), 200], [at(locale, NOWHERE), 404]]) {
+        for (const headers of [{}, IN_DARK]) {
+          const [here, there] = [await askFrom('DE', address, headers), await askFrom('TR', address, headers)];
+          expect(here.status === status && there.status === status, `${address}: ${here.status} and ${there.status}`);
+          expect(marksOf(here.body).join() === 'asked' && marksOf(there.body).join() === 'unasked', `${address}: [${marksOf(here.body)}] and [${marksOf(there.body)}]`);
+          expect(documentSha(here) === documentSha({ body: there.body.replace(MARKS, '<meta name="measurement" content="asked">') }), `${address}: the two documents differ in more than that`);
+        }
+      }
     }
   });
 

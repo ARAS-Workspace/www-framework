@@ -134,7 +134,7 @@ const RULE_COUNT = Object.keys(RULES).length;
  */
 const STEPS = [
   ['i18n', 'lib', 'styles'],
-  ['seo', 'theme', 'ui'],
+  ['measurement', 'seo', 'theme', 'ui'],
   ['mdx', 'site'],
   ['ai-chat', 'blog', 'errors', 'games'],
 ];

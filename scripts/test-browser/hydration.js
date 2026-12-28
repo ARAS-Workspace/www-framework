@@ -101,6 +101,13 @@ export const at = addressIn;
 // visitor who has chosen none is served.
 export const THEMES = site.themes;
 const DEFAULT_THEME = site.themes.light;
+/** The address the site is served at, without a slash at its end. */
+export const ORIGIN = new URL(site.url).origin;
+/** How the site measures its visits, or null for one that measures none. */
+export const MEASUREMENT = site.measurement;
+// Where the browser keeps what a visitor said to being measured
+// (src/shared/measurement/visit.ts).
+const ANSWER = 'measurement';
 // The cookie the worker reads a visitor's theme from (_worker.js), and the
 // one the language stood in before it stood in the address. A visitor who
 // chose a language then still carries it, and nothing reads it.
@@ -149,15 +156,26 @@ export const test = base.extend({
   /** The theme the visitor reads in: chosen before, so the site holds it in a cookie. */
   theme: [DEFAULT_THEME, { option: true }],
 
+  /**
+   * What the visitor said to being measured, on an earlier visit. A walk's
+   * visitor said no: whether the question stands at the foot of a page is
+   * decided by the country the run is made in, and a walk is the same
+   * everywhere. Null for a visitor who has not answered (measurement.spec.js).
+   */
+  answered: ['no', { option: true }],
+
   /** Every page of the test is listened to, and let out to no host but the server under test. */
   listening: [
-    async ({ context, baseURL, oldLanguage, theme }, use, testInfo) => {
+    async ({ context, baseURL, oldLanguage, theme, answered }, use, testInfo) => {
       const origin = new URL(baseURL).origin;
       const errors = [];
       const missing = new Set();
       heard.set(testInfo, { errors, missing, theme, oldLanguage });
       if (oldLanguage !== null) await context.addCookies([{ name: OLD_LOCALE_COOKIE, value: oldLanguage, url: baseURL }]);
       if (theme !== DEFAULT_THEME) await context.addCookies([{ name: THEME_COOKIE, value: theme, url: baseURL }]);
+
+      // The browser runs it in the empty document of a new tab too, which has no storage.
+      if (answered !== null) await context.addInitScript(([kept, answer]) => window.origin !== 'null' && window.localStorage.setItem(kept, answer), [ANSWER, answered]);
 
       // A run stays on the server it started. What a page asks of another
       // host is refused, and the browser's own line about that is not the

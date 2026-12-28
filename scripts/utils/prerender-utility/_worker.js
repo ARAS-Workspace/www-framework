@@ -16,6 +16,11 @@ const NOT_FOUND_ROUTE = __NOT_FOUND_ROUTE__;
 const CONTENT_SECURITY_POLICY = __CONTENT_SECURITY_POLICY__;
 const PERMISSIONS_POLICY = __PERMISSIONS_POLICY__;
 const NONCE_PLACEHOLDER = __NONCE_PLACEHOLDER__;
+// Whose visitors are asked before a visit is measured, and the word a document
+// holds for one who is and for one who is not (tools/scripts/lib/measurement.js).
+const ASKED_COUNTRIES = __ASKED_COUNTRIES__;
+const ASKED_MARK = __ASKED_MARK__;
+const UNASKED_MARK = __UNASKED_MARK__;
 // The name of the file a document is written to, by its theme and its locale:
 // the function the prerender names the documents with, as it stands there.
 const documentFile = __DOCUMENT_FILE__;
@@ -255,18 +260,34 @@ function documentCandidates(route, locale, theme) {
 }
 
 /**
+ * Whether a visitor is asked before the visit is measured, by the country
+ * Cloudflare says the request came from. One it cannot place is asked: a
+ * request without a country, from an unknown one (XX) or from Tor (T1).
+ * @param {Request & { cf?: { country?: string } }} request
+ * @returns {boolean}
+ */
+function isAsked(request) {
+  const country = request.cf?.country ?? 'XX';
+  return !/^[A-Z]{2}$/.test(country) || country === 'XX' || ASKED_COUNTRIES.includes(country);
+}
+
+/**
  * A document as it is sent: with a nonce of its own, written into the policy
  * and into every tag the build marked for it. A script runs only where its
  * tag carries the nonce of the response it came in, so the nonce is new each
- * time and the document is never stored with it.
+ * time and the document is never stored with it. The build writes a document
+ * for a visitor who is asked before the visit is measured. For one who is
+ * not, the other word is written in.
+ * @param {Request} request
  * @param {Response} response  The document as the asset store holds it.
  * @param {number} status
  * @param {Headers} headers
  * @returns {Promise<Response>}
  */
-async function sendDocument(response, status, headers) {
+async function sendDocument(request, response, status, headers) {
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
-  const body = (await response.text()).replaceAll(`nonce="${NONCE_PLACEHOLDER}"`, `nonce="${nonce}"`);
+  const marked = (await response.text()).replaceAll(`nonce="${NONCE_PLACEHOLDER}"`, `nonce="${nonce}"`);
+  const body = isAsked(request) ? marked : marked.replace(ASKED_MARK, UNASKED_MARK);
   headers.set('Content-Security-Policy', CONTENT_SECURITY_POLICY.replace(`'nonce-${NONCE_PLACEHOLDER}'`, `'nonce-${nonce}'`));
   headers.set('Permissions-Policy', PERMISSIONS_POLICY);
   // The length of the stored file is not the length of this body.
@@ -317,7 +338,7 @@ async function notFound(env, url, request, locale, theme) {
         headers.set('Content-Language', locale);
         headers.set('Vary', 'Accept, Cookie');
         headers.set('Cache-Control', 'no-store');
-        return sendDocument(response, 404, headers);
+        return sendDocument(request, response, 404, headers);
       }
     } catch {
       // try next
@@ -490,7 +511,7 @@ export default {
           // The document is the map to the current hashed chunks — a stale
           // copy points at purged files, so it is revalidated every time.
           headers.set('Cache-Control', REVALIDATE);
-          return sendDocument(response, 200, headers);
+          return sendDocument(request, response, 200, headers);
         }
       } catch {
         // try next
