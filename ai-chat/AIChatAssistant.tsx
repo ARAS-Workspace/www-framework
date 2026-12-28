@@ -653,8 +653,7 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
         // Answers are model output rendered as markdown; without this Carbon
         // passes any HTML in them straight through.
         shouldSanitizeHTML
-        // The visitor's words as they wrote them, and an answer's numbers as it
-        // holds them.
+        // A numbered item is shown with the number it was written with.
         markdown={MESSAGE_TEXT}
         isReadonly={halted}
         strings={chatStrings}
