@@ -1,0 +1,140 @@
+@use '@carbon/react/scss/spacing' as spacing;
+@use '@carbon/react/scss/type/index' as type;
+@use '@carbon/react/scss/breakpoint' as bp;
+@use '@carbon/react/scss/colors' as colors;
+
+// Yes is green and no is red, on the two answers and on the word that says how
+// things stand. The tones follow the theme, so each is read on its ground: the
+// text and the line of an answer, the ground under the pointer and when it is
+// pressed, and the ground and the text of the word.
+@mixin tones($line, $under, $pressed, $ground, $text) {
+  --measurement-line: #{$line};
+  --measurement-under: #{$under};
+  --measurement-pressed: #{$pressed};
+  --measurement-ground: #{$ground};
+  --measurement-text: #{$text};
+}
+
+.measurement-question__yes {
+  @include tones(colors.$green-60, colors.$green-60, colors.$green-70, colors.$green-20, colors.$green-70);
+
+  [data-carbon-theme='g90'] &,
+  [data-carbon-theme='g100'] & {
+    @include tones(colors.$green-40, colors.$green-40, colors.$green-30, colors.$green-70, colors.$green-20);
+  }
+}
+
+.measurement-question__no {
+  @include tones(colors.$red-60, colors.$red-60, colors.$red-70, colors.$red-20, colors.$red-70);
+
+  [data-carbon-theme='g90'] &,
+  [data-carbon-theme='g100'] & {
+    @include tones(colors.$red-40, colors.$red-40, colors.$red-30, colors.$red-70, colors.$red-20);
+  }
+}
+
+.measurement-question {
+  // The last part of the page, held at the foot of the window until the page
+  // ends: it stands over the page and below its footer, and hides neither.
+  position: sticky;
+  z-index: 8500; // Over a site's header, menus and footer (8000, 8001), under a dialog of Carbon's (9000)
+  inset-block-end: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: spacing.$spacing-05 spacing.$spacing-07;
+  padding: spacing.$spacing-05;
+  padding-block-end: calc(#{spacing.$spacing-05} + env(safe-area-inset-bottom));
+  background: var(--cds-layer-01);
+  color: var(--cds-text-primary);
+  border-block-start: 1px solid var(--cds-border-strong-01);
+
+  &:focus {
+    outline: none;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--cds-focus);
+    outline-offset: -2px;
+  }
+
+  @include bp.breakpoint-down(lg) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  @media print {
+    display: none;
+  }
+}
+
+.measurement-question__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: spacing.$spacing-02 spacing.$spacing-03;
+  margin-block-end: spacing.$spacing-02;
+}
+
+.measurement-question__title {
+  @include type.type-style('heading-compact-01');
+  margin: 0;
+}
+
+.measurement-question__state {
+  @include type.type-style('label-01');
+  display: inline-flex;
+  align-items: center;
+  gap: spacing.$spacing-02;
+  margin: 0;
+  padding: spacing.$spacing-01 spacing.$spacing-03 spacing.$spacing-01 spacing.$spacing-02;
+  border-radius: 1rem;
+  background: var(--measurement-ground);
+  color: var(--measurement-text);
+}
+
+.measurement-question__body {
+  @include type.type-style('body-compact-01');
+  margin: 0;
+  max-inline-size: 48rem;
+  color: var(--cds-text-secondary);
+
+  a {
+    color: var(--cds-link-primary);
+  }
+}
+
+.measurement-question__answers {
+  display: flex;
+  flex-shrink: 0;
+  gap: spacing.$spacing-03;
+
+  // The two answers are of one width: neither is the larger one.
+  > button {
+    // Carbon draws the button from these three.
+    --cds-button-tertiary: var(--measurement-line);
+    --cds-button-tertiary-hover: var(--measurement-under);
+    --cds-button-tertiary-active: var(--measurement-pressed);
+
+    flex: 1 1 0;
+    min-inline-size: 7rem;
+    justify-content: center;
+    padding-inline: spacing.$spacing-05;
+  }
+}
+
+// What the keyboard reaches is not brought to rest under the question.
+html:has(.measurement-question) {
+  scroll-padding-block-end: 9rem;
+}
+
+// The button a layout dresses as one of its links: what a button brings of
+// its own is taken off, and gives way to whatever the layout says.
+:where(.measurement-choice) {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}

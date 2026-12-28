@@ -1,0 +1,11 @@
+{
+  "title": "Visit measurement",
+  "asked": "This site would like to measure page views and load times with Cloudflare Web Analytics. The measurement uses no cookies and does not start unless you accept.",
+  "again": "This site measures page views and load times with Cloudflare Web Analytics. The measurement uses no cookies. Your choice is kept in this browser.",
+  "on": "The measurement is on now",
+  "off": "The measurement is off now",
+  "details": "Details",
+  "yes": "Accept",
+  "no": "Decline",
+  "choice": "Measurement preference"
+}

@@ -1,0 +1,11 @@
+{
+  "title": "Ziyaret ölçümü",
+  "asked": "Bu site, sayfa görüntülemelerini ve yüklenme sürelerini Cloudflare Web Analytics ile ölçmek ister. Ölçüm çerez kullanmaz ve siz kabul etmeden başlamaz.",
+  "again": "Bu site, sayfa görüntülemelerini ve yüklenme sürelerini Cloudflare Web Analytics ile ölçer. Ölçüm çerez kullanmaz. Tercihiniz bu tarayıcıda saklanır.",
+  "on": "Ölçüm şu anda açık",
+  "off": "Ölçüm şu anda kapalı",
+  "details": "Ayrıntılar",
+  "yes": "Kabul et",
+  "no": "Reddet",
+  "choice": "Ölçüm tercihi"
+}

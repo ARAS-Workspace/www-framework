@@ -7,6 +7,15 @@ interface SiteValues {
   defaultLocale: string;
   themes: { light: string; dark: string };
   timeZone: string;
+  measurement?: Measurement;
+}
+
+/** How a site measures its visits. */
+interface Measurement {
+  /** The site's token of Cloudflare Web Analytics. It stands in the page for everyone to read. */
+  token: string;
+  /** The route of the page that says what is measured. */
+  notice: string;
 }
 
 /** The same values held to the names the shared modules and the runtime know. */
@@ -19,6 +28,8 @@ interface Site {
   themes: ThemePair;
   /** The time zone the dates of the content are written in, by its name in the IANA database. */
   timeZone: string;
+  /** How the site measures its visits. One that names nothing here measures none, and asks nobody. */
+  measurement?: Measurement;
 }
 
 /**
@@ -61,11 +72,11 @@ function zone(value: unknown): string {
  * The values of a site, held to what the shared modules take. A site gives
  * the values of its own file (src/local/site.json) once, where it starts,
  * and hands what comes back to the providers and to what writes a date or an
- * address. The address goes through as it stands: the build tools hold it to
- * the form of an address before they draw a page with it
- * (tools/scripts/lib/site.js).
+ * address. The address and what the site says of its measurement go through
+ * as they stand: the build tools hold them to their form before they draw a
+ * page with them (tools/scripts/lib/site.js).
  */
-export const knownSite = ({ url, defaultLocale, themes, timeZone }: SiteValues): Site => ({
+export const knownSite = ({ url, defaultLocale, themes, timeZone, measurement }: SiteValues): Site => ({
   url,
   defaultLocale: known(isLocale, defaultLocale, 'a language'),
   themes: {
@@ -73,4 +84,5 @@ export const knownSite = ({ url, defaultLocale, themes, timeZone }: SiteValues):
     dark: known(isAppTheme, themes.dark, 'a theme'),
   },
   timeZone: zone(timeZone),
+  measurement,
 });
