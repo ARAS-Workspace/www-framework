@@ -55,7 +55,13 @@ const Measured: React.FC<Required<MeasurementProviderProps>> = ({ children, url,
   const opener = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    const read = () => setVisitor(readVisitor());
+    const read = () => {
+      const now = readVisitor();
+      // A no given in another tab holds from this moment on, not from the next
+      // draw: the script may be sending as the page hears of it.
+      if (!mayMeasure(now)) stopMeasuring();
+      setVisitor(now);
+    };
     read();
     return onAnswerElsewhere(read);
   }, []);
@@ -85,7 +91,12 @@ const Measured: React.FC<Required<MeasurementProviderProps>> = ({ children, url,
     }
     setVisitor((known) => known && { ...known, answer });
     setAgain(false);
-    opener.current?.focus({ preventScroll: true });
+    // The question goes, and would take the keyboard along. Where nobody opened
+    // it, the way back to it is the next thing before it: the choice at the
+    // foot of the page.
+    const answering = document.activeElement?.closest('.measurement-question') != null;
+    const next = opener.current ?? (answering ? document.querySelector<HTMLElement>('.measurement-choice') : null);
+    next?.focus({ preventScroll: true });
     opener.current = null;
   }, []);
 

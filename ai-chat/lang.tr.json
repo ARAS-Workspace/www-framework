@@ -5,11 +5,16 @@
   "assistantName": "Claude",
   "unavailable": "Sohbet şu anda kullanılamıyor",
   "unavailableHint": "Bu derlemede sohbetin yapılandırması bulunmuyor. Sitenin geri kalanı normal şekilde çalışıyor.",
+  "expired": {
+    "title": "Oturum süresi doldu",
+    "text": "Doğrulama tamamlanınca kaldığınız yerden devam edebilirsiniz."
+  },
+  "retry": "Yeniden dene",
   "errors": {
     "title": "Hata",
+    "turnstileLoad": "Güvenlik doğrulaması yüklenemedi. Bağlantınızı kontrol edip yeniden deneyin.",
     "turnstile": "Güvenlik doğrulaması tamamlanamadı. Lütfen tekrar deneyin.",
     "sessionFailed": "Oturum başlatılamadı. Lütfen tekrar deneyin.",
-    "sessionExpired": "Oturum süresi doldu. Doğrulamayı tekrarlayıp kaldığınız yerden devam edebilirsiniz.",
     "incomplete": "Yanıt tamamlanamadan bağlantı kesildi. Sorunuzu tekrar sorabilirsiniz.",
     "network": "Sohbete ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.",
     "generic": "Yanıt üretilirken bir hata oluştu. Lütfen tekrar deneyin."

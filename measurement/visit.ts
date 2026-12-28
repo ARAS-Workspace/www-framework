@@ -80,13 +80,20 @@ let reporting: boolean | null = null;
 const isReport = (address: string | URL): boolean => new URL(address, window.location.href).origin === REPORTS;
 
 /**
- * Stand before the two ways the script sends a report by, a beacon and a
- * request, and let none through while visits are not measured. Everything
- * else that is sent goes out as it did.
+ * Stand before the ways a script sends a report by, a beacon and the two kinds
+ * of request, and let none through while visits are not measured. The script is
+ * Cloudflare's and comes without a version: which of them it uses is its own
+ * affair, and may change. Everything else that is sent goes out as it did.
  */
 function standBefore(): void {
   const sendBeacon = navigator.sendBeacon.bind(navigator);
   navigator.sendBeacon = (address, data) => (!reporting && isReport(address) ? true : sendBeacon(address, data));
+
+  const fetched = window.fetch.bind(window);
+  window.fetch = (request, init) =>
+    !reporting && isReport(request instanceof Request ? request.url : request)
+      ? Promise.resolve(new Response(null, { status: 204 }))
+      : fetched(request, init);
 
   const { open, send } = XMLHttpRequest.prototype;
   const reports = new WeakSet<XMLHttpRequest>();

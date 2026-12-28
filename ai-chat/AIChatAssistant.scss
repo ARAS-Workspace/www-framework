@@ -12,6 +12,7 @@
 
 @use '@carbon/react/scss/spacing';
 @use '@carbon/react/scss/theme';
+@use '@carbon/react/scss/motion';
 @use '@carbon/react/scss/breakpoint' as bp;
 @use '@carbon/react/scss/config' as config;
 
@@ -25,6 +26,7 @@
 .ai-chat {
   --ai-chat-block-size: 32rem;
 
+  position: relative; // What the security check is laid over.
   max-inline-size: 100%;
   margin-block: spacing.$spacing-06;
   overflow-x: hidden;
@@ -41,14 +43,18 @@
   }
 
   &__element,
-  &__skeleton,
-  &__gate {
+  &__skeleton {
     block-size: var(--ai-chat-block-size);
     inline-size: 100%;
     max-inline-size: 100%;
   }
 
   &__element {
+    // Carbon keeps the messages at least 320px wide. A phone has less than that
+    // beside the page's own padding, and the ends of the lines would stand
+    // outside the box, where nothing brings them back.
+    --cds-aichat-messages-min-width: 0px;
+
     display: block;
     border: 1px solid theme.$border-subtle-01;
     border-radius: 8px;
@@ -57,55 +63,98 @@
     overflow: hidden;
   }
 
-  // Turnstile gate — shown once per session, then replaced by the chat. It
-  // holds the chat's own height so solving the challenge swaps one box for
-  // another without moving the prose underneath.
-  &__gate {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: spacing.$spacing-05;
+  // While there is no session the chat stands back: in its place, readable,
+  // and out of reach (`inert`).
+  &__conversation {
+    transition: opacity motion.$duration-moderate-01;
 
-    // Carbon floors an inline notification at 18rem. The column here is the
-    // viewport less roughly 96px of page padding and gutter, so on any phone
-    // under ~384px the notification is wider than the space it has and the
-    // clip above swallows its right edge — including the text that says why
-    // the challenge failed, which is the only thing the visitor can act on.
-    // The same override already exists for the diagram error notice.
-    .#{config.$prefix}--inline-notification {
-      max-inline-size: 100%;
-      min-inline-size: 0;
+    &[inert] {
+      opacity: 0.4;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      transition: none;
     }
   }
 
-  // Turnstile renders a fixed 300px iframe. The column here is the viewport
-  // less Carbon's content padding (2rem a side) and the grid gutter (1rem a
-  // side) — 96px — so anything under a ~396px viewport is narrower than the
-  // challenge.
-  //
-  // The box keeps the iframe's own width and is scaled from its left edge.
-  // A transform does not change layout, so the box still occupies 300px and
-  // still overflows the column; what absorbs that is `overflow-x: hidden` on
-  // the container above, which also stops the page gaining a scrollbar. What
-  // the scale buys is that everything painted now falls inside the clip rather
-  // than beyond it. Scaling from the centre would not: half the reduction would
-  // go to the left, moving the widget out of the clip on that side instead.
-  &__turnstile {
+  // The security check, over the chat. It takes no room of its own, so passing
+  // it moves nothing on the page.
+  &__check {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: spacing.$spacing-03;
+  }
+
+  &__check-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: spacing.$spacing-05;
+    max-block-size: 100%;
+    max-inline-size: min(100%, 24rem); // Narrow enough to leave the conversation in sight around it.
+    overflow-y: auto;
+    padding: spacing.$spacing-05;
+    background: theme.$layer-01;
+    border: 1px solid theme.$border-subtle-01;
+    border-radius: 8px;
+
+    &:focus {
+      outline: none;
+    }
+
+    &:focus-visible {
+      outline: 2px solid theme.$focus;
+      outline-offset: -2px;
+    }
+
+    // A narrow phone has no room to spare beside the widget.
+    @media (max-width: 25rem) {
+      padding-inline: spacing.$spacing-02;
+    }
+
+    // Carbon floors an inline notification at 18rem. On any phone under
+    // ~384px that is wider than the room there is, and the clip above would
+    // swallow its right edge, with the text that says why the check failed.
+    .#{config.$prefix}--inline-notification {
+      max-inline-size: 100%;
+      min-inline-size: 0;
+      margin-block: 0;
+    }
+  }
+
+  // Turnstile renders an iframe of a fixed 300 by 65 pixels. The placeholder
+  // holds its place until it is there. Under a ~396px viewport the column is
+  // narrower than that, so both are drawn smaller. A transform does not change
+  // layout: the margin takes back what the scale left empty.
+  &__turnstile,
+  &__turnstile-place {
+    --turnstile-scale: 1;
+
+    flex-shrink: 0;
     inline-size: 300px;
-    max-inline-size: 100%;
+    margin-inline-end: calc(300px * (var(--turnstile-scale) - 1));
+    transform: scale(var(--turnstile-scale));
     transform-origin: left center;
 
-    // 400px viewport → 304px column; 300 × 0.82 = 246px.
+    // 400px viewport → 304px column, less the card: 300 × 0.82 = 246px.
     @media (max-width: 25rem) {
-      align-self: flex-start;
-      max-inline-size: none;
-      transform: scale(0.82);
+      --turnstile-scale: 0.82;
     }
 
-    // 320px viewport → 224px column; 300 × 0.7 = 210px.
+    // 320px viewport → 224px column, less the card: 300 × 0.65 = 195px.
     @media (max-width: 20rem) {
-      transform: scale(0.7);
+      --turnstile-scale: 0.65;
     }
+  }
+
+  &__turnstile:empty {
+    display: none;
+  }
+
+  &__turnstile-place {
+    block-size: 65px;
   }
 }

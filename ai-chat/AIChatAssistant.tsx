@@ -23,11 +23,11 @@ import { InlineNotification, SkeletonPlaceholder } from '@carbon/react';
 
 import { useIsClient } from '@shared/lib/useIsClient';
 import { useLocale, useLang } from '@shared/i18n';
-import { isLightTheme, useTheme, type AppTheme } from '@shared/theme';
+import { useTheme, type AppTheme } from '@shared/theme';
 
-import { AI_WORKER_ENDPOINT, AI_WORKER_ROUTES, TURNSTILE_SITE_KEY, isAiChatConfigured } from './config';
-import { clearSession, millisecondsUntilExpiry, readSession, writeSession } from './session';
-import { loadTurnstile } from './turnstile';
+import { AI_WORKER_ENDPOINT, AI_WORKER_ROUTES, isAiChatConfigured, type WorkerErrorBody } from './config';
+import { endSession, holdSession, sessionToken } from './session';
+import { SessionGate } from './SessionGate';
 import { usePersistedChatHistory, type ApiMessage } from './usePersistedChatHistory';
 import en from './lang.en.json';
 import tr from './lang.tr.json';
@@ -51,7 +51,9 @@ const CARBON_THEME: Record<AppTheme, CarbonTheme> = {
  *
  * 1. **One Turnstile solve per session.** The visible widget is answered once,
  *    exchanged for the worker's signed session token, and never shown again
- *    unless that token expires — messages themselves carry no challenge.
+ *    unless that token expires — messages themselves carry no challenge. The
+ *    check stands over the chat (SessionGate) and is a process of its own: a
+ *    turn asks for a session (session.ts) and waits where there is none.
  * 2. **Byte-exact history.** The worker hash-chains every turn, so the
  *    assistant text stored locally must equal the concatenation of the
  *    streamed deltas exactly. A turn is stored only once it completes. One
@@ -61,30 +63,6 @@ const CARBON_THEME: Record<AppTheme, CarbonTheme> = {
  * 3. **Client-only.** Carbon AI Chat has no SSR path, so the whole thing sits
  *    behind `useIsClient` with a skeleton in the prerendered HTML.
  */
-
-/**
- * The part of the worker's error envelope this client reads.
- *
- * Three refusals are states rather than failures — the history no longer
- * verifies, the conversation is full, or the assistant has no capacity left — and
- * they are told apart by `type`, not by status. A refusal can arrive either as
- * a status or, once the worker has opened the stream, as an `error` event
- * inside it; both are read the same way. `details` carries the
- * per-field reason for a validation refusal, which is what the visitor is shown
- * for those; the envelope's own message only points at the list. `status` is
- * carried for other clients and rendered by none.
- */
-interface WorkerErrorBody {
-  error?: {
-    type?: string;
-    message?: string;
-    /**
-     * Per-field reasons for a validation refusal. The envelope's own message
-     * only points at this list, so this is what a visitor is actually shown.
-     */
-    details?: { field: string; message: string }[];
-  };
-}
 
 /**
  * Carbon AI Chat only ships a fixed set of dayjs locales and Turkish is not
@@ -128,14 +106,11 @@ let conversationHalted = false;
 const HALTING_ERRORS = ['INTEGRITY_VIOLATION', 'CONVERSATION_FULL', 'AGENT_UNAVAILABLE'];
 
 /**
- * How long the gate waits before it puts the challenge up again after the
- * worker refused a session: not at all the first time, then longer each time,
- * and the last wait from there on. A widget that passes by itself hands over a
- * token the moment it is reset, so a page the worker keeps refusing would
- * otherwise ask for a session several times a second, for as long as it is
- * open.
+ * How long a question waits for the next session. Carbon gives a turn 150
+ * seconds before it shows an error of its own, in English, so what there is to
+ * say is said before that, in the language of the page.
  */
-const RETRY_WAITS_MS = [0, 5_000, 15_000, 60_000];
+const SESSION_WAIT_MS = 120_000;
 
 interface AIChatAssistantProps {
   /**
@@ -148,7 +123,7 @@ interface AIChatAssistantProps {
    * The name the conversation is stored under in the visitor's browser, the
    * same in every language of the page. The page gives it for the reason it
    * gives the greeting: the name says whose site this is, and this module
-   * holds none. The history is kept in two entries that begin with it.
+   * holds none. The history is kept in three entries that begin with it.
    */
   storageKey: string;
 }
@@ -169,12 +144,6 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
     isLoaded,
   } = usePersistedChatHistory(storageKey);
 
-  // Seeded from the module-scoped session so that mounting this component
-  // anew — which happens whenever the visitor leaves the page for another one
-  // of the site and comes back — does not throw away a session that is still
-  // good.
-  const [sessionToken, setSessionToken] = useState<string | null>(() => readSession());
-  const [gateError, setGateError] = useState<string | null>(null);
   // Set when the worker refuses on a state rather than a fault: the history no
   // longer verifies, the conversation is full, or the assistant has no capacity
   // left. The transcript stays readable and the composer closes.
@@ -185,30 +154,22 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
   }, []);
   const greetingRef = useRef(greeting);
   greetingRef.current = greeting;
-  const turnstileRef = useRef<HTMLDivElement>(null);
-  const widgetId = useRef<string | null>(null);
-  // Sessions refused in a row, and the wait before the next challenge.
-  const refusals = useRef(0);
-  const retryTimer = useRef<number | undefined>(undefined);
+  // Carbon's own handle on the chat, from the moment it is drawn.
+  const chat = useRef<ChatInstance | null>(null);
   // The turn currently streaming, and whether this instance is still mounted.
   // A move to another page of the site takes this component down, and that
   // can happen while a turn is in flight; without these the stream would keep
   // running and write storage that the newly mounted instance had already read.
   const turnAbort = useRef<AbortController | null>(null);
   const mounted = useRef(true);
-  // The session ran out while an answer was arriving. The gate comes back when
-  // the turn is over.
-  const expiredInTurn = useRef(false);
   // The locale is not in `customSendMessage`'s dep list — a ref is what lets a
   // send read the current value instead of the one it was created with.
   const localeRef = useRef(locale);
   localeRef.current = locale;
 
-  /** Give up the session and put the challenge back, explaining why. */
-  const endSession = useCallback((reason: string): void => {
-    clearSession();
-    setSessionToken(null);
-    setGateError(reason);
+  /** The check was passed: the keyboard goes to the question field. */
+  const takeKeyboard = useCallback((): void => {
+    chat.current?.requestFocus();
   }, []);
 
   /**
@@ -230,129 +191,6 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
   );
 
   const configured = isAiChatConfigured();
-
-  /**
-   * Exchange a solved Turnstile token for the worker's session token.
-   *
-   * A Turnstile token is single-use, so a failed exchange has to reset the
-   * widget: the one on screen has already fired its callback and will not
-   * produce another token, leaving the visitor with a challenge that cannot be
-   * solved and no way back short of reloading. Each refusal in a row makes the
-   * wait before that longer (RETRY_WAITS_MS).
-   */
-  const openSession = useCallback(
-    async (turnstileToken: string): Promise<void> => {
-      const failGate = (message: string): void => {
-        setGateError(message);
-        const wait = RETRY_WAITS_MS[Math.min(refusals.current, RETRY_WAITS_MS.length - 1)];
-        refusals.current += 1;
-        window.clearTimeout(retryTimer.current);
-        retryTimer.current = window.setTimeout(() => {
-          if (!window.turnstile || !widgetId.current) return;
-          try {
-            window.turnstile.reset(widgetId.current);
-          } catch {
-            // Widget already gone; the gate error still explains the failure.
-          }
-        }, wait);
-      };
-
-      try {
-        // The locale rides on the query string as well, as it does on a turn:
-        // the worker says some refusals before it has read the body.
-        const sessionUrl = `${AI_WORKER_ENDPOINT}${AI_WORKER_ROUTES.session}?locale=${localeRef.current}`;
-        const response = await fetch(sessionUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ turnstileToken, locale: localeRef.current }),
-        });
-        if (!response.ok) {
-          const body = (await response.json().catch(() => ({}))) as WorkerErrorBody;
-          failGate(body.error?.message ?? t.errors.sessionFailed);
-          return;
-        }
-        const { token, expiresAt } = (await response.json()) as { token: string; expiresAt: number };
-        if (!writeSession(token, expiresAt)) {
-          // The session is already spent. Re-rendering the challenge would only
-          // earn another one just like it, so say so and stop.
-          setGateError(t.errors.sessionFailed);
-          return;
-        }
-        refusals.current = 0;
-        setSessionToken(token);
-        setGateError(null);
-      } catch {
-        failGate(t.errors.network);
-      }
-    },
-    [t.errors.network, t.errors.sessionFailed]
-  );
-
-  // Render the visible widget until a session exists. Turnstile cannot restyle
-  // an existing widget, so a theme change tears this one down and renders a new
-  // one — a challenge already in progress is lost with it. That is the cheaper
-  // side: the alternative leaves a light-palette challenge sitting in a dark
-  // page for the rest of the session.
-  useEffect(() => {
-    if (!isClient || !configured || sessionToken !== null) return;
-
-    const render = () => {
-      if (!window.turnstile || !turnstileRef.current || widgetId.current) return;
-      try {
-        widgetId.current = window.turnstile.render(turnstileRef.current, {
-          sitekey: TURNSTILE_SITE_KEY,
-          theme: isLightTheme(theme) ? 'light' : 'dark',
-          callback: (token: string) => {
-            void openSession(token);
-          },
-          'error-callback': () => setGateError(t.errors.turnstile),
-          'expired-callback': () => {
-            if (window.turnstile && widgetId.current) window.turnstile.reset(widgetId.current);
-          },
-        });
-      } catch {
-        setGateError(t.errors.turnstile);
-      }
-    };
-
-    const disposeLoader = loadTurnstile(render, () => setGateError(t.errors.turnstile));
-
-    return () => {
-      disposeLoader();
-      window.clearTimeout(retryTimer.current);
-      if (window.turnstile && widgetId.current) {
-        try {
-          window.turnstile.remove(widgetId.current);
-        } catch {
-          // Widget already gone.
-        }
-      }
-      widgetId.current = null;
-    };
-  }, [isClient, configured, sessionToken, theme, openSession, t.errors.turnstile]);
-
-  // Hand the session back before the worker refuses it. Without this the only
-  // thing that discovers the session is over is a real message, which is then
-  // spent on a 401 — the visitor loses what they typed to learn that they have
-  // to solve the challenge again. An answer that is still arriving is let
-  // through first: the worker took the turn while the session was good, and the
-  // gate in its place would take the question and the answer off the screen.
-  useEffect(() => {
-    if (sessionToken === null) return;
-
-    const remaining = millisecondsUntilExpiry();
-    if (remaining === null) return;
-    if (remaining <= 0) {
-      endSession(t.errors.sessionExpired);
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      if (turnAbort.current === null) endSession(t.errors.sessionExpired);
-      else expiredInTurn.current = true;
-    }, remaining);
-    return () => window.clearTimeout(timer);
-  }, [sessionToken, endSession, t.errors.sessionExpired]);
 
   // The flag is raised in the effect body, not left to the initial ref value.
   // React runs setup, cleanup, then setup again on mount in development, so a
@@ -389,6 +227,7 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
    */
   const onBeforeRender = useCallback(
     (instance: ChatInstance): void => {
+      chat.current = instance;
       instance.on({
         type: BusEventType.PRE_RESTART_CONVERSATION,
         handler: () => {
@@ -425,16 +264,6 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
         return;
       }
 
-      // Expiry is normally caught by the timer above; this covers the case
-      // where the deadline passed while the tab was suspended. The explanation
-      // goes on the gate rather than into the transcript — the widget is about
-      // to be replaced by the challenge, taking any message in it along.
-      const token = readSession();
-      if (token === null) {
-        endSession(t.errors.sessionExpired);
-        return;
-      }
-
       const messages: ApiMessage[] = [...readApiContext(), { role: 'user', content: userText }];
       // Two ids, both minted here and used from the first chunk to the stored
       // transcript. `responseId` names the answer as a whole: Carbon ignores
@@ -452,6 +281,32 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
       turnAbort.current = turn;
       if (options.signal.aborted) turn.abort();
       else options.signal.addEventListener('abort', () => turn.abort(), { once: true });
+
+      /**
+       * One request of the turn, with the session on it. Where the session ran
+       * out, it waits for the next. One the worker no longer takes, whatever
+       * the clock here says, is given up, and the request goes out once more
+       * with the one that follows. Null when no session came in time.
+       */
+      const ask = async (route: string, body?: object): Promise<Response | null> => {
+        for (let again = false; ; again = true) {
+          const token = await sessionToken(turn.signal, SESSION_WAIT_MS);
+          if (token === null) return null;
+          // The locale rides on the query string as well as in the body. The
+          // worker refuses an over-length conversation before it reads the
+          // body, and that refusal is shown to the visitor, so it needs a
+          // locale it can read first.
+          const response = await fetch(`${AI_WORKER_ENDPOINT}${route}?locale=${localeRef.current}`, {
+            method: 'POST',
+            headers: { ...(body && { 'Content-Type': 'application/json' }), Authorization: `Bearer ${token}` },
+            body: body && JSON.stringify({ ...body, locale: localeRef.current }),
+            signal: turn.signal,
+          });
+          if (response.status !== 401) return response;
+          endSession(token);
+          if (again) return response;
+        }
+      };
 
       /**
        * End the turn with a message instead of an answer. It closes the
@@ -477,6 +332,10 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
         });
       };
 
+      // A session that runs out from here on is not ended under the visitor:
+      // the check comes up when the turn is over. What the turn leaves on
+      // screen, a whole answer, one cut short or one that was stopped, stays.
+      const letGo = holdSession();
       try {
         // The conversation's key, asked for before its first message. The
         // worker starts the conversation's chain from it and refuses a message
@@ -485,18 +344,13 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
         // for another.
         let conversation = readConversationKey();
         if (conversation === null) {
-          const keyUrl = `${AI_WORKER_ENDPOINT}${AI_WORKER_ROUTES.conversation}?locale=${localeRef.current}`;
-          const issued = await fetch(keyUrl, {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${token}` },
-            signal: turn.signal,
-          });
+          const issued = await ask(AI_WORKER_ROUTES.conversation);
+          if (issued === null) {
+            await fail(`${t.expired.title}. ${t.expired.text}`);
+            return;
+          }
           if (!issued.ok) {
             const body = (await issued.json().catch(() => ({}))) as WorkerErrorBody;
-            if (issued.status === 401) {
-              endSession(t.errors.sessionExpired);
-              return;
-            }
             await fail(body.error?.message ?? t.errors.generic);
             return;
           }
@@ -509,26 +363,14 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
           holdConversationKey(key);
         }
 
-        // The locale rides on the query string as well as in the body. The
-        // worker refuses an over-length conversation before it reads the body,
-        // and that refusal is shown to the visitor, so it needs a locale it can
-        // read first.
-        const chatUrl = `${AI_WORKER_ENDPOINT}${AI_WORKER_ROUTES.chat}?locale=${localeRef.current}`;
-        const response = await fetch(chatUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ conversation, messages, locale: localeRef.current }),
-          signal: turn.signal,
-        });
+        const response = await ask(AI_WORKER_ROUTES.chat, { conversation, messages });
+        if (response === null) {
+          await fail(`${t.expired.title}. ${t.expired.text}`);
+          return;
+        }
 
         if (!response.ok || !response.body) {
           const body = (await response.json().catch(() => ({}))) as WorkerErrorBody;
-          if (response.status === 401) {
-            // The session lapsed despite the timer — drop back to the gate and
-            // explain there, not in a transcript that is about to be unmounted.
-            endSession(t.errors.sessionExpired);
-            return;
-          }
           // Three refusals are states, not faults: this conversation cannot be
           // continued (its history no longer verifies, or it reached its
           // length), or the assistant has no capacity left. None of them is
@@ -759,22 +601,19 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
         await fail(t.errors.network);
       } finally {
         if (turnAbort.current === turn) turnAbort.current = null;
-        if (expiredInTurn.current && mounted.current) {
-          expiredInTurn.current = false;
-          endSession(t.errors.sessionExpired);
-        }
+        letGo();
       }
     },
     [
       addTurn,
-      endSession,
       holdConversationKey,
       readApiContext,
       readConversationKey,
       t.errors.generic,
       t.errors.incomplete,
       t.errors.network,
-      t.errors.sessionExpired,
+      t.expired.text,
+      t.expired.title,
     ]
   );
 
@@ -796,33 +635,8 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
     );
   }
 
-  // The challenge stands alone, centred in a box the size of the chat it
-  // replaces, so solving it does not shift the page.
-  if (sessionToken === null) {
-    return (
-      <div className="ai-chat">
-        <div className="ai-chat__gate">
-          <div className="ai-chat__turnstile" ref={turnstileRef} />
-          {gateError !== null && (
-            <InlineNotification
-              kind="error"
-              lowContrast
-              hideCloseButton
-              // Carbon defaults notifications to role="status" (polite). This
-              // one appears in place of a challenge the visitor is waiting on,
-              // so it has to interrupt rather than queue behind other output.
-              role="alert"
-              title={t.errors.title}
-              subtitle={gateError}
-            />
-          )}
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="ai-chat">
+    <SessionGate onReturn={takeKeyboard}>
       <ChatCustomElement
         className="ai-chat__element"
         messaging={{ customSendMessage, customLoadHistory }}
@@ -855,7 +669,7 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
         openChatByDefault
         onBeforeRender={onBeforeRender}
       />
-    </div>
+    </SessionGate>
   );
 };
 

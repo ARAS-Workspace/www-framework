@@ -36,6 +36,30 @@ export const AI_WORKER_ROUTES = {
 } as const;
 
 /**
+ * The part of the worker's error envelope this client reads.
+ *
+ * Three refusals are states rather than failures — the history no longer
+ * verifies, the conversation is full, or the assistant has no capacity left — and
+ * they are told apart by `type`, not by status. A refusal can arrive either as
+ * a status or, once the worker has opened the stream, as an `error` event
+ * inside it; both are read the same way. `details` carries the
+ * per-field reason for a validation refusal, which is what the visitor is shown
+ * for those; the envelope's own message only points at the list. `status` is
+ * carried for other clients and rendered by none.
+ */
+export interface WorkerErrorBody {
+  error?: {
+    type?: string;
+    message?: string;
+    /**
+     * Per-field reasons for a validation refusal. The envelope's own message
+     * only points at this list, so this is what a visitor is actually shown.
+     */
+    details?: { field: string; message: string }[];
+  };
+}
+
+/**
  * Whether the chat can run at all. A build without the env vars renders the
  * page's prose but not a broken widget.
  */

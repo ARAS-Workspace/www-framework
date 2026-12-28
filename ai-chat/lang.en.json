@@ -5,11 +5,16 @@
   "assistantName": "Claude",
   "unavailable": "The chat is currently unavailable",
   "unavailableHint": "This build has no chat configuration. The rest of the site works normally.",
+  "expired": {
+    "title": "Your session expired",
+    "text": "Complete the check to pick up where you left off."
+  },
+  "retry": "Try again",
   "errors": {
     "title": "Error",
+    "turnstileLoad": "The security check could not be loaded. Check your connection and try again.",
     "turnstile": "The security check could not be completed. Please try again.",
     "sessionFailed": "The session could not be started. Please try again.",
-    "sessionExpired": "Your session expired. Complete the check again to pick up where you left off.",
     "incomplete": "The connection dropped before the answer was finished. Please ask again.",
     "network": "The chat could not be reached. Check your connection and try again.",
     "generic": "Something went wrong while generating the response. Please try again."
