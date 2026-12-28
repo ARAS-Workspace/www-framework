@@ -68,7 +68,9 @@ const fileIn = __FILE_IN__;
 // routes in (ROUTES, next to the locales and themes), so a path either names a
 // page or it does not. The asset store answers a file it does not hold with
 // a 404: the build leaves no index.html at the root of dist/, which is what
-// the store would answer every miss with, under a 200. It also answers a
+// the store would answer every miss with, under a 200. A file a deploy took
+// out may still be answered for up to seven days, from the store's own cache.
+// The store also answers a
 // path from the file of the same name with .html after it, so a document has
 // a second path there (/company/index.g90.tr). No stage reads an HTML answer
 // to a file's path as a hit.
@@ -379,8 +381,8 @@ async function tryServeMarkdown(env, url, locale, route, stem = 'llms') {
   return new Response(r.body, { status: 200, headers });
 }
 
-// noinspection JSUnusedGlobalSymbols
-export default {
+// The answer to a request, stage by stage.
+const site = {
   async fetch(request, env) {
     const url = new URL(request.url);
 
@@ -523,5 +525,19 @@ export default {
     // A route of the build whose documents are not in the asset store: the
     // deploy is broken, and a 404 says so.
     return notFound(env, url, request, locale, theme);
+  }
+};
+
+// noinspection JSUnusedGlobalSymbols
+export default {
+  // The same site stands under the platform's own name (<project>.pages.dev)
+  // as well. It is served there, and a search engine is told to leave that
+  // copy out.
+  async fetch(request, env) {
+    const response = await site.fetch(request, env);
+    if (!new URL(request.url).hostname.endsWith('.pages.dev')) return response;
+    const headers = new Headers(response.headers);
+    headers.set('X-Robots-Tag', 'noindex');
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   }
 };

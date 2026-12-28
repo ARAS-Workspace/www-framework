@@ -87,7 +87,9 @@ const fallback = new Set(texts.flatMap((text) => text.unknown));
 const nameless = new Set(texts.flatMap((text) => text.nameless));
 
 log(`Generated ${texts.length} file(s) across ${pages.length} page(s).`);
-if (fallback.size) log(`Components left on fallback: ${[...fallback].sort().join(', ')}`);
 if (nameless.size) log(`Icons Carbon's data does not name, written by their tags: ${[...nameless].sort().join(', ')}`);
 if (idle.length) log(`Rules of the site that no body asked for: ${[...idle].sort().join(', ')}`);
 if (skipped.length) log(`No MDX (hand-written or manual pages, skipped): ${skipped.join(', ')}`);
+// A component no rule speaks for leaves a mark in the text and none of its
+// content. The run says so last and fails, and the CI step that runs it with it.
+if (fallback.size) die(`no llms rule for ${[...fallback].sort().join(', ')}: write one in src/local/llms/lib/ and name it in src/local/llms/rules.ts`);

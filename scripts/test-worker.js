@@ -70,6 +70,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import yaml from 'js-yaml';
@@ -271,6 +272,19 @@ async function probe(pathname, headers = {}) {
   const res = await fetch(BASE + pathname, { headers, redirect: 'manual' });
   const body = await res.text();
   return { status: res.status, headers: res.headers, body };
+}
+
+// The same worker asked under another name: fetch does not let a request name
+// its host, so this one is written by hand.
+function probeAs(host, pathname) {
+  return new Promise((resolve, reject) => {
+    const request = http.request(BASE + pathname, { headers: { host } }, (res) => {
+      res.resume();
+      res.on('end', () => resolve({ status: res.statusCode, headers: new Headers(res.headers) }));
+    });
+    request.on('error', reject);
+    request.end();
+  });
 }
 
 function expect(cond, detail) {
@@ -1059,6 +1073,42 @@ async function run() {
       if (files.has(file)) continue;
       const r = await read(file);
       expect(r.status === 200, `${page}: names ${file}, which answers ${r.status}`);
+    }
+  });
+
+  await test('every document describes the picture of a shared link: its size as the file has it, and a text', async () => {
+    const sizes = new Map();
+    for (const page of DOCUMENTS) {
+      const head = Object.fromEntries(tags(await read(page), 'meta').filter((meta) => meta.property?.startsWith('og:image')).map((meta) => [meta.property, plain(meta.content)]));
+      const file = (head['og:image'] ?? '').replace(ORIGIN, '');
+      if (!sizes.has(file)) {
+        // A PNG holds its width and its height in the first bytes after its name.
+        const bytes = readFileSync(path.join(DIST, file));
+        expect(bytes.subarray(1, 4).toString() === 'PNG', `${page}: ${file} is no PNG, and its size cannot be read here`);
+        sizes.set(file, `${bytes.readUInt32BE(16)} x ${bytes.readUInt32BE(20)}`);
+      }
+      expect(`${head['og:image:width']} x ${head['og:image:height']}` === sizes.get(file), `${page}: ${file} is ${sizes.get(file)}, the page says ${head['og:image:width']} x ${head['og:image:height']}`);
+      expect((head['og:image:alt'] ?? '').trim() !== '', `${page}: the picture has no text`);
+    }
+  });
+
+  await test('the headings of every document begin with its title and skip no level', async () => {
+    for (const page of DOCUMENTS) {
+      const body = (await read(page)).body.replace(/<(script|style|template)[\s\S]*?<\/\1>/g, '');
+      const levels = [...body.matchAll(/<h([1-6])[\s>]/g)].map((heading) => Number(heading[1]));
+      const skips = levels.some((level, index) => level > (levels[index - 1] ?? 0) + 1);
+      expect(levels.length > 0 && !skips, `${page}: ${levels.join(' ') || 'no heading'}`);
+    }
+  });
+
+  await testIf(!EXTERNAL, 'a deployed site is asked under its own name', "under the platform's own name every answer tells a search engine to leave it out, and under another none does", async () => {
+    const asked = [at(DEFAULT, '/'), '/', '/llms.txt', '/robots.txt', '/no-such-page'];
+    for (const pathname of asked) {
+      const copy = await probeAs('project.pages.dev', pathname);
+      const own = await probeAs(new URL(ORIGIN).hostname, pathname);
+      expect(copy.status === own.status, `${pathname}: ${copy.status} there and ${own.status} here`);
+      expect(header(copy, 'x-robots-tag') === 'noindex', `${pathname}: X-Robots-Tag "${header(copy, 'x-robots-tag')}" there`);
+      expect(header(own, 'x-robots-tag') === '', `${pathname}: X-Robots-Tag "${header(own, 'x-robots-tag')}" here`);
     }
   });
 
