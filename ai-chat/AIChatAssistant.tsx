@@ -127,6 +127,16 @@ let conversationHalted = false;
  */
 const HALTING_ERRORS = ['INTEGRITY_VIOLATION', 'CONVERSATION_FULL', 'AGENT_UNAVAILABLE'];
 
+/**
+ * How long the gate waits before it puts the challenge up again after the
+ * worker refused a session: not at all the first time, then longer each time,
+ * and the last wait from there on. A widget that passes by itself hands over a
+ * token the moment it is reset, so a page the worker keeps refusing would
+ * otherwise ask for a session several times a second, for as long as it is
+ * open.
+ */
+const RETRY_WAITS_MS = [0, 5_000, 15_000, 60_000];
+
 interface AIChatAssistantProps {
   /**
    * The first message of an empty conversation, in the language of the page.
@@ -177,12 +187,18 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
   greetingRef.current = greeting;
   const turnstileRef = useRef<HTMLDivElement>(null);
   const widgetId = useRef<string | null>(null);
+  // Sessions refused in a row, and the wait before the next challenge.
+  const refusals = useRef(0);
+  const retryTimer = useRef<number | undefined>(undefined);
   // The turn currently streaming, and whether this instance is still mounted.
   // A move to another page of the site takes this component down, and that
   // can happen while a turn is in flight; without these the stream would keep
   // running and write storage that the newly mounted instance had already read.
   const turnAbort = useRef<AbortController | null>(null);
   const mounted = useRef(true);
+  // The session ran out while an answer was arriving. The gate comes back when
+  // the turn is over.
+  const expiredInTurn = useRef(false);
   // The locale is not in `customSendMessage`'s dep list — a ref is what lets a
   // send read the current value instead of the one it was created with.
   const localeRef = useRef(locale);
@@ -221,23 +237,31 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
    * A Turnstile token is single-use, so a failed exchange has to reset the
    * widget: the one on screen has already fired its callback and will not
    * produce another token, leaving the visitor with a challenge that cannot be
-   * solved and no way back short of reloading.
+   * solved and no way back short of reloading. Each refusal in a row makes the
+   * wait before that longer (RETRY_WAITS_MS).
    */
   const openSession = useCallback(
     async (turnstileToken: string): Promise<void> => {
       const failGate = (message: string): void => {
         setGateError(message);
-        if (window.turnstile && widgetId.current) {
+        const wait = RETRY_WAITS_MS[Math.min(refusals.current, RETRY_WAITS_MS.length - 1)];
+        refusals.current += 1;
+        window.clearTimeout(retryTimer.current);
+        retryTimer.current = window.setTimeout(() => {
+          if (!window.turnstile || !widgetId.current) return;
           try {
             window.turnstile.reset(widgetId.current);
           } catch {
             // Widget already gone; the gate error still explains the failure.
           }
-        }
+        }, wait);
       };
 
       try {
-        const response = await fetch(`${AI_WORKER_ENDPOINT}${AI_WORKER_ROUTES.session}`, {
+        // The locale rides on the query string as well, as it does on a turn:
+        // the worker says some refusals before it has read the body.
+        const sessionUrl = `${AI_WORKER_ENDPOINT}${AI_WORKER_ROUTES.session}?locale=${localeRef.current}`;
+        const response = await fetch(sessionUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ turnstileToken, locale: localeRef.current }),
@@ -254,6 +278,7 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
           setGateError(t.errors.sessionFailed);
           return;
         }
+        refusals.current = 0;
         setSessionToken(token);
         setGateError(null);
       } catch {
@@ -294,6 +319,7 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
 
     return () => {
       disposeLoader();
+      window.clearTimeout(retryTimer.current);
       if (window.turnstile && widgetId.current) {
         try {
           window.turnstile.remove(widgetId.current);
@@ -308,7 +334,9 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
   // Hand the session back before the worker refuses it. Without this the only
   // thing that discovers the session is over is a real message, which is then
   // spent on a 401 — the visitor loses what they typed to learn that they have
-  // to solve the challenge again.
+  // to solve the challenge again. An answer that is still arriving is let
+  // through first: the worker took the turn while the session was good, and the
+  // gate in its place would take the question and the answer off the screen.
   useEffect(() => {
     if (sessionToken === null) return;
 
@@ -319,7 +347,10 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
       return;
     }
 
-    const timer = window.setTimeout(() => endSession(t.errors.sessionExpired), remaining);
+    const timer = window.setTimeout(() => {
+      if (turnAbort.current === null) endSession(t.errors.sessionExpired);
+      else expiredInTurn.current = true;
+    }, remaining);
     return () => window.clearTimeout(timer);
   }, [sessionToken, endSession, t.errors.sessionExpired]);
 
@@ -726,6 +757,12 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
           return;
         }
         await fail(t.errors.network);
+      } finally {
+        if (turnAbort.current === turn) turnAbort.current = null;
+        if (expiredInTurn.current && mounted.current) {
+          expiredInTurn.current = false;
+          endSession(t.errors.sessionExpired);
+        }
       }
     },
     [
