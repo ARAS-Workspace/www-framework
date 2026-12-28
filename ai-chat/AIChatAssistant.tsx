@@ -26,6 +26,7 @@ import { useLocale, useLang } from '@shared/i18n';
 import { useTheme, type AppTheme } from '@shared/theme';
 
 import { AI_WORKER_ENDPOINT, AI_WORKER_ROUTES, isAiChatConfigured, type WorkerErrorBody } from './config';
+import { MESSAGE_TEXT } from './messageText';
 import { endSession, holdSession, sessionToken } from './session';
 import { SessionGate } from './SessionGate';
 import { usePersistedChatHistory, type ApiMessage } from './usePersistedChatHistory';
@@ -652,6 +653,9 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
         // Answers are model output rendered as markdown; without this Carbon
         // passes any HTML in them straight through.
         shouldSanitizeHTML
+        // The visitor's words as they wrote them, and an answer's numbers as it
+        // holds them.
+        markdown={MESSAGE_TEXT}
         isReadonly={halted}
         strings={chatStrings}
         assistantName={t.assistantName}
