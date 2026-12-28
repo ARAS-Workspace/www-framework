@@ -33,17 +33,13 @@
  * A site that measures no visits draws no question, and has one test.
  */
 
-import { test as base, expect, at, LOCALES, MEASUREMENT, ORIGIN } from './hydration.js';
+import { test as base, expect, at, settled, LOCALES, MEASUREMENT, ORIGIN } from './hydration.js';
 
 /** The page every visit starts at. */
 const START = '/';
 const SCRIPT = 'https://static.cloudflareinsights.com/beacon.min.js';
 const REPORT = 'https://cloudflareinsights.com/cdn-cgi/rum';
 const STAND_IN = `fetch('${REPORT}', { method: 'POST', mode: 'no-cors', body: document.querySelector('script[data-cf-beacon]').getAttribute('data-cf-beacon') }).catch(() => {});`;
-/** What a page is made of. A film it plays may be asked for as long as the page is open. */
-const PARTS = ['document', 'script', 'stylesheet', 'font', 'fetch', 'xhr'];
-/** How long a part is waited for. The end of one that was dropped with its document is not always told. */
-const PATIENCE = 3_000;
 const MARK = /<meta name="measurement" content="[^"]*">/g;
 
 const test = base.extend({
@@ -74,15 +70,7 @@ const test = base.extend({
     // A page that is moved to in place asks for its parts after the document
     // was loaded. One that is left while they are on their way drops them, and
     // the application loads the document anew for a part it did not get.
-    const waiting = new Set();
-    page.on('request', (request) => PARTS.includes(request.resourceType()) && waiting.add(request));
-    for (const over of ['requestfinished', 'requestfailed']) page.on(over, (request) => waiting.delete(request));
-    const quiet = async () => {
-      await page.waitForLoadState('networkidle');
-      const until = Date.now() + PATIENCE;
-      for (let still = 0; still < 4 && Date.now() < until; still = waiting.size === 0 ? still + 1 : 0) await page.waitForTimeout(50);
-      waiting.clear();
-    };
+    const quiet = () => settled(page);
     // Do something that loads a document. What the one that is left writes
     // about its dropped requests is not held against the page, as in the walk
     // along the links (hydration.js).
@@ -125,7 +113,7 @@ const MEASURED = MEASUREMENT && [SCRIPT, `${REPORT} ${MEASUREMENT.token}`];
 if (MEASUREMENT === null) {
   test('a site that measures no visits asks nobody', async ({ page }) => {
     await page.goto(at(LOCALES[0], START));
-    await page.waitForLoadState('networkidle');
+    await settled(page);
     await expect(page.locator('.measurement-question, .measurement-choice')).toHaveCount(0);
   });
 } else {
@@ -259,12 +247,12 @@ if (MEASUREMENT === null) {
   test('at an address that is not the site\'s own the question is asked and nothing is sent', async ({ page, site, listening }) => {
     // The server under test answers here by itself, so the word in the document is its own.
     await page.goto(at(LOCALES[0], START));
-    await page.waitForLoadState('networkidle');
+    await settled(page);
     await site.choice.click();
     await site.question.locator('button').last().click();
     await expect(site.question).toHaveCount(0);
     await page.reload();
-    await page.waitForLoadState('networkidle');
+    await settled(page);
     expect(site.sent, 'what was sent from another address').toEqual([]);
     expect(listening, 'what the page wrote or threw').toEqual([]);
   });

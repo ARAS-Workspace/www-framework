@@ -149,6 +149,13 @@ const BOUNDARY = /^\$[?!~]?$/;
  */
 const heard = new WeakMap();
 
+/**
+ * What a page asked for and was not told the end of, with the time it was
+ * asked, and when the last of it ended, by the page.
+ * @type {WeakMap<import('@playwright/test').Page, { asked: Map<object, number>, ended: number }>}
+ */
+const asking = new WeakMap();
+
 export const test = base.extend({
   /** The language an old cookie of the visitor names, from before the language stood in the address. Null for a visitor without one. */
   oldLanguage: [null, { option: true }],
@@ -191,6 +198,15 @@ export const test = base.extend({
         return route.abort();
       });
       context.on('page', (page) => {
+        const open = { asked: new Map(), ended: Date.now() };
+        asking.set(page, open);
+        // A film is asked for piece by piece, for as long as the page that plays it is open.
+        page.on('request', (request) => request.resourceType() !== 'media' && open.asked.set(request, Date.now()));
+        for (const over of ['requestfinished', 'requestfailed']) {
+          page.on(over, (request) => {
+            if (open.asked.delete(request)) open.ended = Date.now();
+          });
+        }
         page.on('pageerror', (error) => errors.push(`thrown: ${named(error.message)}`));
         page.on('console', (message) => {
           if (message.type() !== 'error') return;
@@ -207,6 +223,34 @@ export const test = base.extend({
     { auto: true },
   ],
 });
+
+/** How long a link is given to lead where it says, and a page to go quiet. */
+const ARRIVAL = 10_000;
+/** How long nothing is asked for before a page is taken to have gone quiet. */
+const QUIET = 500;
+/** How long a request is waited for. The end of one that was dropped with its document is not always told. */
+const PATIENCE = 3_000;
+
+/**
+ * Wait until a page has gone quiet: nothing it is made of is on its way, and
+ * nothing was for as long as `still`.
+ *
+ * Playwright's own measure (networkidle) waits for the end of every request,
+ * and two kinds have none to wait for: a film, which is asked for as long as
+ * the page that plays it is open, and a request whose end is never told. A
+ * page with either of them was waited for until the test ran out of time. The
+ * first is not followed here, the second is waited for as long as `patience`.
+ * @param {import('@playwright/test').Page} page
+ * @param {{ still?: number, patience?: number }} [of]
+ * @returns {Promise<void>}
+ */
+export async function settled(page, { still = QUIET, patience = PATIENCE } = {}) {
+  const open = asking.get(page);
+  open.ended = Date.now();
+  const until = open.ended + ARRIVAL;
+  const waiting = () => [...open.asked.values()].some((since) => Date.now() - since < patience);
+  while (Date.now() < until && (waiting() || Date.now() - open.ended < still)) await page.waitForTimeout(25);
+}
 
 /**
  * What a page did to the cookie the language was once kept in: nothing, when
@@ -257,7 +301,7 @@ export async function takenOver(page, address, { language, answers = 200, ends =
   if (answers === 404) missing.add(response.url());
 
   await page.goto(address);
-  await page.waitForLoadState('networkidle');
+  await settled(page, { patience: ARRIVAL });
 
   const held = await page.evaluate((boundary) => {
     const walker = document.createTreeWalker(document, NodeFilter.SHOW_COMMENT);
@@ -283,14 +327,8 @@ export async function takenOver(page, address, { language, answers = 200, ends =
 
 // ── The walk along the links ─────────────────────────────────────────────────
 
-/** How long a link is given to lead where it says. */
-const ARRIVAL = 10_000;
-/** How long nothing is asked for before a page is taken to have gone quiet. */
-const QUIET = 100;
-/** How long a request is waited for. The end of one that was dropped with its document is not always told. */
-const PATIENCE = 3_000;
-/** What a page is made of. A film it plays may be asked for as long as the page is open. */
-const PARTS = ['document', 'script', 'stylesheet', 'font', 'fetch', 'xhr'];
+/** How long nothing is asked for between two steps of the walk. */
+const STEP = 100;
 
 /**
  * Where the router keeps the place a page was left at. The place of a document
@@ -381,20 +419,7 @@ export async function linksFollowed(page, address, { before }) {
   const { errors } = heard.get(base.info());
   const found = [];
 
-  const asked = new Map();
-  let last = Date.now();
-  page.on('request', (request) => PARTS.includes(request.resourceType()) && asked.set(request, Date.now()));
-  for (const over of ['requestfinished', 'requestfailed']) {
-    page.on(over, (request) => {
-      if (asked.delete(request)) last = Date.now();
-    });
-  }
-  const quiet = async () => {
-    last = Date.now();
-    const until = last + ARRIVAL;
-    const waiting = () => [...asked.values()].some((since) => Date.now() - since < PATIENCE);
-    while (Date.now() < until && (waiting() || Date.now() - last < QUIET)) await page.waitForTimeout(QUIET / 4);
-  };
+  const quiet = () => settled(page, { still: STEP });
   /** Do something that may lead to another document, and forget what was written while one took the place of the other. */
   const moved = async (move) => {
     const written = errors.length;
@@ -405,7 +430,7 @@ export async function linksFollowed(page, address, { before }) {
   };
   const open = async () => {
     await page.goto(address);
-    await page.waitForLoadState('networkidle');
+    await settled(page);
   };
   /** The document the site serves at an address, or an empty text where no page answers. */
   const served = async (at) => {
@@ -460,7 +485,7 @@ export async function linksFollowed(page, address, { before }) {
     // A part of the page may be drawn after the page itself is.
     const until = Date.now() + ARRIVAL;
     const drawn = async () => (await linksOf(page)).some((link) => link.way === way);
-    while (!(await drawn()) && Date.now() < until) await page.waitForTimeout(QUIET);
+    while (!(await drawn()) && Date.now() < until) await page.waitForTimeout(STEP);
     const length = await page.evaluate(() => window.history.length);
     if (!(await drawn())) {
       found.push(`${said} is not drawn any more once the visitor has come back to the page`);
