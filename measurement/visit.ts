@@ -8,6 +8,9 @@ const KEPT = 'measurement';
 const SCRIPT = 'https://static.cloudflareinsights.com/beacon.min.js';
 const SETTINGS = 'data-cf-beacon';
 
+/** Where the script sends its reports. */
+const REPORTS = 'https://cloudflareinsights.com';
+
 /** Whether the browser keeps anything for a site. One whose visitor closed its storage does not, and says so with an error. */
 function keepsAnswers(): boolean {
   try {
@@ -51,11 +54,75 @@ export const isAsked = (): boolean =>
 export const isMeasuring = (): boolean => document.querySelector(`script[${SETTINGS}]`) !== null;
 
 /**
+ * Tell when the answer may have changed without this page: it was given in
+ * another tab of the site, or while the page lay in the browser's memory and
+ * the visitor came back to it. Returns the way to stop listening.
+ */
+export function onAnswerElsewhere(changed: () => void): () => void {
+  // A key of null says that the whole storage was emptied.
+  const kept = ({ key }: StorageEvent) => {
+    if (key === KEPT || key === null) changed();
+  };
+  const shown = ({ persisted }: PageTransitionEvent) => {
+    if (persisted) changed();
+  };
+  window.addEventListener('storage', kept);
+  window.addEventListener('pageshow', shown);
+  return () => {
+    window.removeEventListener('storage', kept);
+    window.removeEventListener('pageshow', shown);
+  };
+}
+
+/** Whether a report may leave the document. Null until a report was first kept back: up to then the browser is left as it is. */
+let reporting: boolean | null = null;
+
+const isReport = (address: string | URL): boolean => new URL(address, window.location.href).origin === REPORTS;
+
+/**
+ * Stand before the two ways the script sends a report by, a beacon and a
+ * request, and let none through while visits are not measured. Everything
+ * else that is sent goes out as it did.
+ */
+function standBefore(): void {
+  const sendBeacon = navigator.sendBeacon.bind(navigator);
+  navigator.sendBeacon = (address, data) => (!reporting && isReport(address) ? true : sendBeacon(address, data));
+
+  const { open, send } = XMLHttpRequest.prototype;
+  const reports = new WeakSet<XMLHttpRequest>();
+  XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, ...request: unknown[]) {
+    if (isReport(request[1] as string | URL)) reports.add(this);
+    else reports.delete(this);
+    return (open as (...given: unknown[]) => void).apply(this, request);
+  } as typeof open;
+  XMLHttpRequest.prototype.send = function (this: XMLHttpRequest, body) {
+    if (reporting || !reports.has(this)) send.call(this, body);
+  };
+}
+
+/**
+ * Have the visit measured no longer, in a document that holds the script. It
+ * cannot be taken back out, and it reports at every move and once more as the
+ * page is left. So what it sends is kept back.
+ */
+export function stopMeasuring(): void {
+  if (!isMeasuring()) return;
+  if (reporting === null) standBefore();
+  reporting = false;
+}
+
+/**
  * Have the visit measured: the script is added to the document, the way
  * Cloudflare hands it out, with the site's token on it. It reads how the page
- * loaded and follows the moves from page to page by itself.
+ * loaded and follows the moves from page to page by itself. A document that
+ * holds it already, because the visitor said no and then yes, only lets its
+ * reports out again.
  */
 export function measure(token: string): void {
+  if (isMeasuring()) {
+    reporting = true;
+    return;
+  }
   const script = document.createElement('script');
   script.type = 'module';
   script.src = SCRIPT;

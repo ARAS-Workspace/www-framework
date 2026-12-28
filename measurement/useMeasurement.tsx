@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { MeasurementQuestion } from './MeasurementQuestion';
-import { isAsked, isMeasuring, keepAnswer, keptAnswer, measure, type Answer } from './visit';
+import { isAsked, isMeasuring, keepAnswer, keptAnswer, measure, onAnswerElsewhere, stopMeasuring, type Answer } from './visit';
 
 interface MeasurementProviderProps {
   children: ReactNode;
@@ -23,6 +23,9 @@ interface Visitor {
   answer: Answer | null;
 }
 
+/** What the document and the browser say of the visitor now. */
+const readVisitor = (): Visitor => ({ asked: isAsked(), answer: keptAnswer() });
+
 /** A visitor who answered is taken at their word. One who has not is measured where nobody is asked first. */
 const mayMeasure = ({ asked, answer }: Visitor): boolean => (answer === null ? !asked : answer === 'yes');
 
@@ -37,7 +40,9 @@ const mayMeasure = ({ asked, answer }: Visitor): boolean => (answer === null ? !
  * (MeasurementChoice) and answer another way.
  *
  * A script that runs cannot be taken back out of a document. A visitor who
- * says no while it runs has the page loaded anew, without it.
+ * says no while it runs has nothing more sent, and the page is loaded anew,
+ * without it. The other tabs of the site hear the answer and send nothing
+ * more either. They are not loaded anew: a visitor may be writing in one.
  *
  * A visit is measured at the site's own address alone. A preview and the
  * development server draw the question and keep the answer, and add nothing.
@@ -49,11 +54,17 @@ const Measured: React.FC<Required<MeasurementProviderProps>> = ({ children, url,
   const [again, setAgain] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
 
-  useEffect(() => setVisitor({ asked: isAsked(), answer: keptAnswer() }), []);
+  useEffect(() => {
+    const read = () => setVisitor(readVisitor());
+    read();
+    return onAnswerElsewhere(read);
+  }, []);
 
   const measured = visitor !== null && mayMeasure(visitor);
   useEffect(() => {
-    if (measured && window.location.origin === new URL(url).origin) measure(measurement.token);
+    if (window.location.origin !== new URL(url).origin) return;
+    if (measured) measure(measurement.token);
+    else stopMeasuring();
   }, [measured, url, measurement.token]);
 
   const askAgain = useCallback((from: HTMLElement) => {
@@ -64,8 +75,13 @@ const Measured: React.FC<Required<MeasurementProviderProps>> = ({ children, url,
   const answered = useCallback((answer: Answer) => {
     keepAnswer(answer);
     if (answer === 'no' && isMeasuring()) {
-      window.location.reload();
-      return;
+      stopMeasuring();
+      // Not where the browser did not take the answer: the next document would
+      // measure the visit again, and in this one the no holds.
+      if (!mayMeasure(readVisitor())) {
+        window.location.reload();
+        return;
+      }
     }
     setVisitor((known) => known && { ...known, answer });
     setAgain(false);
