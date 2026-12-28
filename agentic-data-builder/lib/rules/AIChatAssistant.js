@@ -44,9 +44,9 @@
 /** @type {Record<string, (address: string | null) => string>} */
 const TEXT = {
   en: (address) =>
-    `> [AIChatAssistant] Interactive chat with the site agent — a Claude-backed assistant grounded in this site's content. Available on the live page${address ? ` at ${address}` : ''}.`,
+    `> [AIChatAssistant] Interactive chat with the AI Assistant — backed by Claude and grounded in this site's content. Available on the live page${address ? ` at ${address}` : ''}.`,
   tr: (address) =>
-    `> [AIChatAssistant] Site ajanıyla etkileşimli sohbet — sitenin içeriğiyle beslenen Claude tabanlı bir asistan. Canlı sayfada${address ? ` ${address} adresinde` : ''} kullanılabilir.`,
+    `> [AIChatAssistant] AI Asistan ile etkileşimli sohbet — sitenin içeriğiyle beslenir ve Claude ile çalışır. Canlı sayfada${address ? ` ${address} adresinde` : ''} kullanılabilir.`,
 };
 
 /**
