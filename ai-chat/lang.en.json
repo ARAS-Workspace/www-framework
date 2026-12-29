@@ -30,6 +30,8 @@
     "message_labelAssistant": "{actorName} {timestamp}",
     "messages_responseStopped": "Response stopped",
     "general_returnToAssistant": "Return to conversation",
+    "errors_singleMessage": "There is an error with the message you just sent, but feel free to ask me something else.",
+    "errors_ariaMessageFailed": "Your message failed to be sent",
     "conversationalSearch_streamingIncomplete": "This message was not completed. Please try again.",
     "header_overflowMenu_options": "Options"
   }

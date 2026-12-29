@@ -30,6 +30,8 @@
     "message_labelAssistant": "{actorName} {timestamp}",
     "messages_responseStopped": "Yanıt durduruldu",
     "general_returnToAssistant": "Sohbete dön",
+    "errors_singleMessage": "Mesajınız gönderilirken bir hata oluştu. Başka bir soru sorabilirsiniz.",
+    "errors_ariaMessageFailed": "Mesajınız gönderilemedi",
     "conversationalSearch_streamingIncomplete": "Bu yanıt tamamlanamadı. Lütfen tekrar deneyin.",
     "header_overflowMenu_options": "Seçenekler"
   }

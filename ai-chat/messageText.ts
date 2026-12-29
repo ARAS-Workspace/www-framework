@@ -16,19 +16,30 @@ interface Token {
   info: string;
   /** Of a numbered item: what stands after the number, a full stop or a parenthesis. */
   markup: string;
+  attrGet: (name: string) => string | null;
   attrSet: (name: string, value: string) => void;
 }
 interface Parser {
-  core: { ruler: { after: (rule: string, name: string, run: (state: { tokens: Token[] }) => void) => void } };
+  core: { ruler: { push: (name: string, run: (state: { tokens: Token[] }) => void) => void } };
 }
 
-/** Each numbered item carries the number it was written with, as its own mark. */
+/** The class Carbon gives an item with a box to tick, once it has read the text of the item. */
+const TASK = 'task-list-item';
+
+/**
+ * Each numbered item carries the number it was written with, as its own mark.
+ * An item with a box to tick is drawn by Carbon another way: before it stands a
+ * counter, which adds one to what the item holds. Such an item holds one less
+ * than its number, for a mark of its own would be drawn over that counter. The
+ * rule runs last, when Carbon has told the two apart.
+ */
 function writtenNumbers(parser: Parser): void {
-  parser.core.ruler.after('block', 'written_numbers', ({ tokens }) => {
+  parser.core.ruler.push('written_numbers', ({ tokens }) => {
     for (const token of tokens) {
-      if (token.type === 'list_item_open' && token.info) {
-        token.attrSet('style', `list-style-type: "${token.info.trim()}${token.markup} "`);
-      }
+      if (token.type !== 'list_item_open' || !token.info) continue;
+      const number = token.info.trim();
+      const isTask = token.attrGet('class')?.split(' ').includes(TASK);
+      token.attrSet('style', isTask ? `counter-set: item ${Number(number) - 1}` : `list-style-type: "${number}${token.markup} "`);
     }
   });
 }

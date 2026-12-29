@@ -108,8 +108,8 @@ const HALTING_ERRORS = ['INTEGRITY_VIOLATION', 'CONVERSATION_FULL', 'AGENT_UNAVA
 
 /**
  * How long a question waits for the next session. Carbon gives a turn 150
- * seconds before it shows an error of its own, in English, so what there is to
- * say is said before that, in the language of the page.
+ * seconds and then says that the message failed, whatever held it up, so what
+ * there is to say of the session is said before that.
  */
 const SESSION_WAIT_MS = 120_000;
 

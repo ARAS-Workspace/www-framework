@@ -21,8 +21,10 @@
  * A document that is being left loses its parts too: the browser drops what
  * it was still asking for, and Firefox tells the page so before the next one
  * is there. A reload would take the place of the move the reader asked for,
- * so nothing is reloaded then. Safari on a phone has no `beforeunload` and may
- * still reload there, where the address bar takes the reader away.
+ * so nothing is reloaded then. Safari tells the page of its lost part a moment
+ * before it tells it of the move, so a lost part waits for that moment before
+ * anything is decided. Safari on a phone has no `beforeunload` and may still
+ * reload there, where the address bar takes the reader away.
  *
  * This protects a tab only if its entry chunk already contains it — that is,
  * from the deploy after the one that ships it.
@@ -35,14 +37,23 @@ const STORAGE_PREFIX = 'chunk-reload:';
 
 /**
  * How long a document counts as being left once a move to another one has
- * begun. A move that comes to nothing (a download, a stop) leaves the page
- * open, and it is a page like any other again after this.
+ * begun. A move that comes to nothing (a stop, a link that opens another
+ * program) leaves the page open, and it is a page like any other again after
+ * this.
  */
 const LEAVING_MS = 10 * 1000;
 
+/** How long a lost part waits for word that the page is being left. Measured in WebKit: up to 17 milliseconds. */
+const WORD_MS = 100;
+
 /** What is read here of the Navigation API. TypeScript's own library does not name it. */
 interface Moves {
-  addEventListener(type: 'navigate', listener: (event: { destination: { sameDocument: boolean } }) => void): void;
+  addEventListener(type: 'navigate', listener: (event: Move) => void): void;
+}
+interface Move {
+  destination: { sameDocument: boolean; url: string };
+  /** The name of the file, where the move is a download: it leaves nobody. */
+  downloadRequest?: string | null;
 }
 
 type Decision = { reload: true } | { reload: false; reason: string };
@@ -94,12 +105,16 @@ export function installChunkReloadGuard(): void {
   const leaving = (): void => {
     leftAt = Date.now();
   };
-  (window as Window & { navigation?: Moves }).navigation?.addEventListener('navigate', (event) => {
-    if (!event.destination.sameDocument) leaving();
+  // A download is told as a move too, and leaves nobody. Firefox tells it a
+  // second time without saying what it is, so the address of it is kept.
+  let downloaded: string | null = null;
+  (window as Window & { navigation?: Moves }).navigation?.addEventListener('navigate', ({ destination, downloadRequest }) => {
+    if (typeof downloadRequest === 'string') downloaded = destination.url;
+    else if (!destination.sameDocument && destination.url !== downloaded) leaving();
   });
   window.addEventListener('beforeunload', leaving);
 
-  window.addEventListener('vite:preloadError', (event) => {
+  const recover = (event: VitePreloadErrorEvent): void => {
     if (Date.now() - leftAt < LEAVING_MS) {
       console.warn('[chunk-reload] not reloading: the page is being left', event.payload);
       return;
@@ -125,5 +140,9 @@ export function installChunkReloadGuard(): void {
 
     console.warn('[chunk-reload] this tab expects a chunk that is no longer deployed — reloading', event.payload);
     window.location.reload();
+  };
+
+  window.addEventListener('vite:preloadError', (event) => {
+    window.setTimeout(recover, WORD_MS, event);
   });
 }
