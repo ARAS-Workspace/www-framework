@@ -32,8 +32,10 @@
  * page is left is no error of the page. One that is refused is missed where the
  * reports are counted. Where the question is what a no ends, the script stood in
  * for reports as Cloudflare's does: at every move, and once more as the page is
- * left. A browser does not show the tests what it sends then, so the script's
- * two ways out are watched in the page itself.
+ * left. It does so in each way a page has, for which of them Cloudflare's uses is
+ * its own affair, and once more as the page hears of an answer given in another
+ * tab. A browser does not show the tests what it sends then, so the script's
+ * ways out are watched in the page itself.
  *
  * A site that measures no visits draws no question, and has one test.
  */
@@ -45,11 +47,14 @@ const START = '/';
 const SCRIPT = 'https://static.cloudflareinsights.com/beacon.min.js';
 const REPORT = 'https://cloudflareinsights.com/cdn-cgi/rum';
 const STAND_IN = `fetch('${REPORT}', { method: 'POST', mode: 'no-cors', body: document.querySelector('script[data-cf-beacon]').getAttribute('data-cf-beacon') }).catch(() => {});`;
-/** One that reports by a beacon at every move and as its page is hidden or left, and by a request beside it. */
+/** The ways a report leaves a page by, as they are written down: a beacon and the two kinds of request. */
+const WAYS = ['beacon', 'fetch', 'xhr'];
+/** One that reports in all of them: at every move, as its page is hidden or left, and as the page hears of an answer and right after. */
 const FULL = `{
   const token = document.querySelector('script[data-cf-beacon]').getAttribute('data-cf-beacon');
   const report = () => {
     navigator.sendBeacon('${REPORT}', new Blob([token], { type: 'application/json' }));
+    fetch('${REPORT}', { method: 'POST', mode: 'no-cors', body: token }).catch(() => {});
     const request = new XMLHttpRequest();
     request.open('POST', '${REPORT}');
     request.send(token);
@@ -58,25 +63,34 @@ const FULL = `{
   history.pushState = function (...state) { report(); return pushState.apply(this, state); };
   document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && report());
   window.addEventListener('pagehide', report);
+  window.addEventListener('storage', ({ key }) => {
+    if (key !== 'measurement') return;
+    report();
+    setTimeout(report, 0);
+  });
   report();
 }`;
-/** Writes down each report that gets out of a page: what the browser keeps of the answer then, and the page it came from. It lets none leave the machine. */
+/** Writes down each report that gets out of a page: what the browser keeps of the answer then, the page it came from and the way it took. It lets none leave the machine. */
 const WATCH = `{
   const REPORTS = '${new URL(REPORT).origin}';
-  const write = (address) => {
+  const write = (address, way) => {
     if (new URL(address, location.href).origin !== REPORTS) return false;
-    localStorage.setItem('watched', JSON.stringify([...JSON.parse(localStorage.getItem('watched') ?? '[]'), (localStorage.getItem('measurement') ?? 'none') + ' ' + location.pathname]));
+    localStorage.setItem('watched', JSON.stringify([...JSON.parse(localStorage.getItem('watched') ?? '[]'), [localStorage.getItem('measurement') ?? 'none', location.pathname, way].join(' ')]));
     return true;
   };
   const { sendBeacon } = navigator;
-  navigator.sendBeacon = (address, data) => write(address) || sendBeacon.call(navigator, address, data);
+  navigator.sendBeacon = (address, data) => write(address, 'beacon') || sendBeacon.call(navigator, address, data);
+  const { fetch } = window;
+  window.fetch = (request, init) => (write(request instanceof Request ? request.url : request, 'fetch') ? Promise.resolve(new Response(null, { status: 204 })) : fetch.call(window, request, init));
   const { open, send } = XMLHttpRequest.prototype;
   XMLHttpRequest.prototype.open = function (method, address, ...rest) { this.address = address; return open.call(this, method, address, ...rest); };
-  XMLHttpRequest.prototype.send = function (body) { if (!write(this.address)) send.call(this, body); };
+  XMLHttpRequest.prototype.send = function (body) { if (!write(this.address, 'xhr')) send.call(this, body); };
 }`;
 /** An address of the site that is not its own: a preview. */
 const PREVIEW = 'https://preview.example.pages.dev';
 const MARK = /<meta name="measurement" content="[^"]*">/g;
+/** The reports of one moment, in every way there is: the answer the browser kept then, and the page they came from. */
+const everyWay = (answer, address) => expect.arrayContaining(WAYS.map((way) => `${answer} ${address} ${way}`));
 
 const test = base.extend({
   /** The visitor has not answered: the question is what these tests are about. */
@@ -140,7 +154,7 @@ const test = base.extend({
         script = FULL;
         await context.addInitScript(WATCH);
       },
-      /** Each report that got out, in the order they did: the answer the browser kept then, and the page it came from. */
+      /** Each report that got out, in the order they did (WATCH). */
       watched: () => page.evaluate(() => JSON.parse(localStorage.getItem('watched') ?? '[]')),
       /** The title of a page, as its document is served. */
       titleOf: async (address) => {
@@ -291,7 +305,7 @@ if (MEASUREMENT === null) {
   test('a no lets nothing more out, not even as the page is left for it', async ({ site, listening }) => {
     await site.watch();
     await site.open(LOCALES[0], 'unasked');
-    await expect.poll(site.watched, 'what was sent before the no').toContain(`none ${at(LOCALES[0], START)}`);
+    await expect.poll(site.watched, 'what was sent before the no').toEqual(everyWay('none', at(LOCALES[0], START)));
     await site.choice.click();
     await site.leave(() => site.question.locator('button').first().click());
     await expect(site.tag).toHaveCount(0);
@@ -303,7 +317,7 @@ if (MEASUREMENT === null) {
   test('an answer given in one tab holds in the others, and in a page that is come back to', async ({ context, page, site, listening }) => {
     await site.watch();
     await site.open(LOCALES[0], 'unasked');
-    await expect.poll(site.watched, 'what was sent before the no').toContain(`none ${at(LOCALES[0], START)}`);
+    await expect.poll(site.watched, 'what was sent before the no').toEqual(everyWay('none', at(LOCALES[0], START)));
     const other = await context.newPage();
     await other.goto(page.url());
     await settled(other);
@@ -328,7 +342,7 @@ if (MEASUREMENT === null) {
     await answer('last');
     await expect(stands, 'how things stand here after the yes in the other').not.toHaveText(off);
     await page.evaluate(() => history.pushState(null, '', '#moved'));
-    await expect.poll(async () => (await site.watched()).includes(`yes ${at(LOCALES[0], MEASUREMENT.notice)}`), 'what this tab sent after the yes in the other').toBe(true);
+    await expect.poll(site.watched, 'what this tab sent after the yes in the other').toEqual(everyWay('yes', at(LOCALES[0], MEASUREMENT.notice)));
     await expect(site.tag).toHaveCount(1);
     // A page that lay in the browser's memory while the answer changed hears no event of the storage.
     const before = (await site.watched()).length;

@@ -77,7 +77,7 @@ import yaml from 'js-yaml';
 import { loadEnv } from 'vite';
 import { contentSecurityPolicy, NONCE_PLACEHOLDER, NONCE_SOURCE, PERMISSIONS_POLICY } from './lib/csp.js';
 import { buildRouteList, buildRouteMap } from './lib/route-sources.js';
-import { addressIn, documentFile, fileIn, isFilePath, readSite, readTexts } from './lib/site.js';
+import { addressIn, documentFile, fileIn, isFilePath, readIdentity, readSite, readTexts } from './lib/site.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '../..');
@@ -1076,11 +1076,13 @@ async function run() {
     }
   });
 
-  await test('every document describes the picture of a shared link: its size as the file has it, and a text', async () => {
+  await test("every document describes the picture of a shared link: its size as the file has it, and in words the site's name on the site's picture and the page's title on its own", async () => {
     const sizes = new Map();
+    const identity = new Map(LOCALES.map((locale) => [locale, readIdentity(ROOT, SITE, locale)]));
     for (const page of DOCUMENTS) {
-      const head = Object.fromEntries(tags(await read(page), 'meta').filter((meta) => meta.property?.startsWith('og:image')).map((meta) => [meta.property, plain(meta.content)]));
+      const head = Object.fromEntries(tags(await read(page), 'meta').filter((meta) => meta.property?.startsWith('og:')).map((meta) => [meta.property, plain(meta.content)]));
       const file = (head['og:image'] ?? '').replace(ORIGIN, '');
+      const { name, defaultImage } = identity.get(page.split('/')[1]);
       if (!sizes.has(file)) {
         // A PNG holds its width and its height in the first bytes after its name.
         const bytes = readFileSync(path.join(DIST, file));
@@ -1088,7 +1090,8 @@ async function run() {
         sizes.set(file, `${bytes.readUInt32BE(16)} x ${bytes.readUInt32BE(20)}`);
       }
       expect(`${head['og:image:width']} x ${head['og:image:height']}` === sizes.get(file), `${page}: ${file} is ${sizes.get(file)}, the page says ${head['og:image:width']} x ${head['og:image:height']}`);
-      expect((head['og:image:alt'] ?? '').trim() !== '', `${page}: the picture has no text`);
+      const shown = file === defaultImage ? name : head['og:title'];
+      expect(shown && head['og:image:alt'] === shown, `${page}: ${file} shows "${shown}", the page says "${head['og:image:alt']}"`);
     }
   });
 

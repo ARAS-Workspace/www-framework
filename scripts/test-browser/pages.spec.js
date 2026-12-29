@@ -40,9 +40,14 @@
  * click ends at the address the link says, at the page the site serves
  * there. The walk knows no link by name either: a page's test takes those
  * its page holds and no page before it in the list does.
+ *
+ * A page that is moved to in place asks for its parts then, and they may not
+ * come: the visitor leaves while they are on their way, or a deploy took them
+ * away since the document was loaded. What the visitor gets then is held to at
+ * the end: the documents the tab asks for, and the address it stands at.
  */
 
-import { test, expect, takenOver, linksFollowed, at, ROUTES, MISSING, LOCALES, DEFAULT_LOCALE, THEMES } from './hydration.js';
+import { test, expect, takenOver, linksFollowed, settled, at, ROUTES, MISSING, LOCALES, DEFAULT_LOCALE, THEMES } from './hydration.js';
 
 // The two ends of the world's clocks: whatever the instant, the calendar day
 // in at least one of them is not the build's. One of the two speaks a
@@ -111,3 +116,107 @@ for (const language of LOCALES) {
     }
   });
 }
+
+test.describe('the parts of a page that do not come', () => {
+  const START = at(DEFAULT_LOCALE, '/');
+  /** How long a document is on its way: a page that is being left hears of its dropped parts before the next one is there. */
+  const SLOW = 1_500;
+
+  /**
+   * The start page and two pages it links to, with a hand on the scripts that
+   * are asked for from now on: `hold` leaves them on their way, `lose` answers
+   * that they are not there. What was lost once stays lost, and the scripts of
+   * a document that is loaded anew are served.
+   */
+  const standing = async (page) => {
+    const asked = [];
+    const documents = [];
+    const lost = new Set();
+    let fate = null;
+    page.on('request', (request) => {
+      if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return;
+      documents.push(new URL(request.url()).pathname);
+      fate = null;
+    });
+    await page.route(({ pathname }) => pathname.endsWith('.js'), (route) => {
+      const { pathname } = new URL(route.request().url());
+      if (fate !== null) asked.push(pathname);
+      if (fate === 'hold') return undefined;
+      if (fate === 'lose') lost.add(pathname);
+      return lost.has(pathname) ? route.fulfill({ status: 404, body: '' }) : route.fallback();
+    });
+    await page.goto(START);
+    await settled(page);
+    const pages = ROUTES.map((route) => at(DEFAULT_LOCALE, route)).filter((address) => address !== START);
+    const linked = await page.evaluate((known) => [...new Set([...document.querySelectorAll('a')].map((link) => link.pathname))].filter((address) => known.includes(address)), pages);
+    const [first, second] = linked;
+    return {
+      first,
+      second,
+      documents,
+      /** A click on the link to a page, with what is to become of its parts. */
+      follow: async (address, next) => {
+        documents.length = asked.length = 0;
+        fate = next;
+        await page.evaluate((wanted) => [...document.querySelectorAll('a')].find((link) => link.pathname === wanted).click(), address);
+        await expect.poll(() => asked.length, `the parts ${address} asks for`).toBeGreaterThan(0);
+      },
+      /** From here on the document of an address takes its time. */
+      slow: (address) =>
+        page.route(({ pathname }) => pathname === address, async (route) => {
+          await new Promise((resolve) => setTimeout(resolve, SLOW));
+          return route.fallback();
+        }),
+    };
+  };
+  const stands = (page) => new URL(page.url()).pathname;
+
+  test('left by another address while they are on their way: the visitor is there in one step', async ({ page }) => {
+    const { first, second, documents, follow, slow } = await standing(page);
+    await slow(second);
+    await follow(first, 'hold');
+    documents.length = 0;
+    await page.goto(second).catch(() => {});
+    await settled(page);
+    expect({ documents, stands: stands(page) }).toEqual({ documents: [second], stands: second });
+  });
+
+  test('left by the way back while they are on their way: a page that is gone later is still loaded anew', async ({ page }) => {
+    const { first, second, documents, follow, slow } = await standing(page);
+    await page.goto(second);
+    await settled(page);
+    await slow(START);
+    await follow(first, 'hold');
+    await page.evaluate(() => void setTimeout(() => window.history.go(-2), 0));
+    await page.waitForURL(START);
+    await settled(page);
+    await follow(first, 'lose');
+    await expect.poll(() => documents, 'the documents asked for once the parts are gone').toEqual([first]);
+  });
+
+  test('gone from the server: the page is loaded anew, once', async ({ page }) => {
+    const { first, documents, follow } = await standing(page);
+    await follow(first, 'lose');
+    await expect.poll(() => documents).toEqual([first]);
+    await page.waitForLoadState('load');
+    await settled(page);
+    expect({ documents, stands: stands(page) }).toEqual({ documents: [first], stands: first });
+  });
+
+  test('gone from the server right after a file was downloaded: the page is loaded anew all the same', async ({ page }) => {
+    const { first, documents, follow } = await standing(page);
+    await Promise.all([
+      page.waitForEvent('download'),
+      page.evaluate(() => {
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob(['a,b']));
+        link.download = 'table.csv';
+        document.body.append(link);
+        link.click();
+        link.remove();
+      }),
+    ]);
+    await follow(first, 'lose');
+    await expect.poll(() => documents).toEqual([first]);
+  });
+});
