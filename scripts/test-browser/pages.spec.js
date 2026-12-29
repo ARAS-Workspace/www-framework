@@ -181,18 +181,29 @@ test.describe('the parts of a page that do not come', () => {
     expect({ documents, stands: stands(page) }).toEqual({ documents: [second], stands: second });
   });
 
-  test('left by the way back while they are on their way: a page that is gone later is still loaded anew', async ({ page }) => {
-    const { first, second, documents, follow, slow } = await standing(page);
-    await page.goto(second);
-    await settled(page);
-    await slow(START);
-    await follow(first, 'hold');
-    await page.evaluate(() => void setTimeout(() => window.history.go(-2), 0));
-    await page.waitForURL(START);
-    await settled(page);
-    await follow(first, 'lose');
-    await expect.poll(() => documents, 'the documents asked for once the parts are gone').toEqual([first]);
-  });
+  // Safari on a phone has no `beforeunload`: there the Navigation API alone tells the page that it is being left.
+  for (const [browser, silent] of [['', false], [', in a browser without `beforeunload`', true]]) {
+    test(`left by the way back while they are on their way${browser}: a page that is gone later is still loaded anew`, async ({ page }) => {
+      if (silent) {
+        await page.addInitScript(() => {
+          const listen = window.addEventListener;
+          window.addEventListener = function (type, ...rest) {
+            if (type !== 'beforeunload') listen.call(this, type, ...rest);
+          };
+        });
+      }
+      const { first, second, documents, follow, slow } = await standing(page);
+      await page.goto(second);
+      await settled(page);
+      await slow(START);
+      await follow(first, 'hold');
+      await page.evaluate(() => void setTimeout(() => window.history.go(-2), 0));
+      await page.waitForURL(START);
+      await settled(page);
+      await follow(first, 'lose');
+      await expect.poll(() => documents, 'the documents asked for once the parts are gone').toEqual([first]);
+    });
+  }
 
   test('gone from the server: the page is loaded anew, once', async ({ page }) => {
     const { first, documents, follow } = await standing(page);
@@ -218,5 +229,30 @@ test.describe('the parts of a page that do not come', () => {
     ]);
     await follow(first, 'lose');
     await expect.poll(() => documents).toEqual([first]);
+  });
+
+  test('gone from the server, in a page the browser had kept and shows again: the page is loaded anew all the same', async ({ page }) => {
+    const { first, documents, follow } = await standing(page);
+    // The browsers of the tests keep no page. What one that does tells the page is told by hand.
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('beforeunload'));
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    });
+    await follow(first, 'lose');
+    await expect.poll(() => documents).toEqual([first]);
+  });
+
+  test('gone from the server, and the visitor is on another page a moment later: that page is left alone', async ({ page }) => {
+    const { first, documents, follow } = await standing(page);
+    await page.evaluate((address) => {
+      window.addEventListener('vite:preloadError', () => {
+        window.history.pushState(null, '', address);
+        window.movedOn = true;
+      });
+    }, START);
+    await follow(first, 'lose');
+    await expect.poll(() => page.evaluate(() => window.movedOn === true), 'the part was lost').toBe(true);
+    await settled(page);
+    expect({ documents, stands: stands(page) }).toEqual({ documents: [], stands: START });
   });
 });
