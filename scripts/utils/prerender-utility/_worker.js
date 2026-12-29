@@ -320,20 +320,23 @@ function plainNotFound() {
 /**
  * Whether the client asks for markdown: it names it, does not turn it down
  * (`q=0`), and does not want HTML more. A type is wanted by its `q`, wholly
- * where none is given, and a type that is not named is no wish.
+ * where none is given. HTML that is not named is wanted as much as the closest
+ * wildcard that takes it in; markdown is asked for by its name alone.
  * @param {Request} request
  * @returns {boolean}
  */
 function wantsMarkdown(request) {
-  const ranges = (request.headers.get('accept') || '').toLowerCase().split(',');
-  const wished = (/** @type {string} */ type) => {
-    const range = ranges.map((one) => one.split(';').map((part) => part.trim())).find(([name]) => name === type);
+  const accept = (request.headers.get('accept') || '').toLowerCase();
+  const ranges = accept.split(',').map((one) => one.split(';').map((part) => part.trim()));
+  // By the first of these names the client gives.
+  const wished = (/** @type {string[]} */ ...names) => {
+    const range = names.map((name) => ranges.find(([given]) => given === name)).find((one) => one !== undefined);
     if (!range) return 0;
     const weight = range.find((part) => part.startsWith('q='));
     return weight === undefined ? 1 : Number(weight.slice(2)) || 0;
   };
   const markdown = wished('text/markdown');
-  return markdown > 0 && markdown >= wished('text/html');
+  return markdown > 0 && markdown >= wished('text/html', 'text/*', '*/*');
 }
 
 /**
