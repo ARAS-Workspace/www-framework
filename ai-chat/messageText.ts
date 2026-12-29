@@ -28,18 +28,19 @@ const TASK = 'task-list-item';
 
 /**
  * Each numbered item carries the number it was written with, as its own mark.
- * An item with a box to tick is drawn by Carbon another way: before it stands a
- * counter, which adds one to what the item holds. Such an item holds one less
- * than its number, for a mark of its own would be drawn over that counter. The
- * rule runs last, when Carbon has told the two apart.
+ * By its class Carbon draws an item with a box another way, with a counter of
+ * its own before it: from one on, in letters inside another such list, and under
+ * the box from three digits on. A numbered item loses that class, and is drawn
+ * like every other with its box in it. The rule runs last, when Carbon has told
+ * the two apart.
  */
 function writtenNumbers(parser: Parser): void {
   parser.core.ruler.push('written_numbers', ({ tokens }) => {
     for (const token of tokens) {
       if (token.type !== 'list_item_open' || !token.info) continue;
-      const number = token.info.trim();
-      const isTask = token.attrGet('class')?.split(' ').includes(TASK);
-      token.attrSet('style', isTask ? `counter-set: item ${Number(number) - 1}` : `list-style-type: "${number}${token.markup} "`);
+      const classes = token.attrGet('class')?.split(' ') ?? [];
+      if (classes.includes(TASK)) token.attrSet('class', classes.filter((name) => name !== TASK).join(' '));
+      token.attrSet('style', `list-style-type: "${token.info.trim()}${token.markup} "`);
     }
   });
 }

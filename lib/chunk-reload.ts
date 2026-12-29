@@ -113,8 +113,18 @@ export function installChunkReloadGuard(): void {
     else if (!destination.sameDocument && destination.url !== downloaded) leaving();
   });
   window.addEventListener('beforeunload', leaving);
+  // A page the browser had kept and shows again is not being left any more.
+  window.addEventListener('pageshow', ({ persisted }) => {
+    if (persisted) leftAt = -Infinity;
+  });
 
-  const recover = (event: VitePreloadErrorEvent): void => {
+  const recover = (event: VitePreloadErrorEvent, path: string): void => {
+    // The page that stands there now is not the one that lost its part.
+    if (window.location.pathname !== path) {
+      console.warn('[chunk-reload] not reloading: the reader has moved on', event.payload);
+      return;
+    }
+
     if (Date.now() - leftAt < LEAVING_MS) {
       console.warn('[chunk-reload] not reloading: the page is being left', event.payload);
       return;
@@ -129,10 +139,7 @@ export function installChunkReloadGuard(): void {
       return;
     }
 
-    // The pathname is already the destination by this point: the router commits
-    // the navigation, renders the route element, and only then does React
-    // suspend on the import that fails.
-    const decision = decide(`${STORAGE_PREFIX}${window.location.pathname}`);
+    const decision = decide(`${STORAGE_PREFIX}${path}`);
     if (!decision.reload) {
       console.warn(`[chunk-reload] not reloading: ${decision.reason}`, event.payload);
       return;
@@ -142,7 +149,10 @@ export function installChunkReloadGuard(): void {
     window.location.reload();
   };
 
+  // The pathname is already the destination by this point: the router commits
+  // the navigation, renders the route element, and only then does React
+  // suspend on the import that fails.
   window.addEventListener('vite:preloadError', (event) => {
-    window.setTimeout(recover, WORD_MS, event);
+    window.setTimeout(recover, WORD_MS, event, window.location.pathname);
   });
 }
