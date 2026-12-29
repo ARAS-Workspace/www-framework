@@ -949,6 +949,23 @@ async function run() {
     expect(header(r, 'content-type').startsWith('text/html'), header(r, 'content-type'));
   });
 
+  await test('markdown that is named to be turned down, or wanted less than HTML, keeps the page HTML', async () => {
+    for (const accept of ['text/markdown;q=0', 'text/html, text/markdown;q=0', 'text/markdown; q=0.0, */*', 'text/html, text/markdown;q=0.5', 'text/markdown;q=0.4,text/html;q=0.8']) {
+      for (const address of [at(DEFAULT, WITH_TEXT[0] ?? PAGE), at(DEFAULT, '/')]) {
+        const r = await read(address, { accept });
+        expect(r.status === 200 && header(r, 'content-type').startsWith('text/html'), `${address} for ${accept}: ${r.status}, ${header(r, 'content-type')}`);
+      }
+      const missing = await read(at(DEFAULT, NOWHERE), { accept });
+      expect(missing.status === 404 && header(missing, 'content-type').startsWith('text/html'), `${at(DEFAULT, NOWHERE)} for ${accept}: ${missing.status}, ${header(missing, 'content-type')}`);
+    }
+  });
+
+  await test('markdown that is wanted as much as HTML or more is given, however it is written', async () => {
+    for (const accept of ['text/markdown;q=0.1', 'text/markdown, text/html;q=0.9', 'text/html;q=0.5 , Text/Markdown ; Q=0.5', 'text/markdown;charset=utf-8, */*;q=0.8']) {
+      expectText(await read(at(DEFAULT, '/'), { accept }), `${at(DEFAULT, '/')} for ${accept}`, DEFAULT, textOf('/', DEFAULT));
+    }
+  });
+
   await testIf(WITHOUT_TEXT.length > 0, 'every page ships an llms text', 'a page that ships no llms text falls through to HTML instead of 406', async () => {
     for (const route of WITHOUT_TEXT) {
       const r = await read(at(OTHER, route), { accept: 'text/markdown' });

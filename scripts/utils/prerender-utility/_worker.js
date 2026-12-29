@@ -318,6 +318,25 @@ function plainNotFound() {
 }
 
 /**
+ * Whether the client asks for markdown: it names it, does not turn it down
+ * (`q=0`), and does not want HTML more. A type is wanted by its `q`, wholly
+ * where none is given, and a type that is not named is no wish.
+ * @param {Request} request
+ * @returns {boolean}
+ */
+function wantsMarkdown(request) {
+  const ranges = (request.headers.get('accept') || '').toLowerCase().split(',');
+  const wished = (/** @type {string} */ type) => {
+    const range = ranges.map((one) => one.split(';').map((part) => part.trim())).find(([name]) => name === type);
+    if (!range) return 0;
+    const weight = range.find((part) => part.startsWith('q='));
+    return weight === undefined ? 1 : Number(weight.slice(2)) || 0;
+  };
+  const markdown = wished('text/markdown');
+  return markdown > 0 && markdown >= wished('text/html');
+}
+
+/**
  * The answer for a path no page and no file stands behind. A client that asked
  * for markdown is a machine and gets the plain answer. Everyone else gets the
  * application's not-found document in the language the address names (the
@@ -331,7 +350,7 @@ function plainNotFound() {
  * @returns {Promise<Response>}
  */
 async function notFound(env, url, request, locale, theme) {
-  if ((request.headers.get('accept') || '').includes('text/markdown')) return plainNotFound();
+  if (wantsMarkdown(request)) return plainNotFound();
 
   for (const candidate of documentCandidates(NOT_FOUND_ROUTE, locale, theme)) {
     try {
@@ -488,10 +507,10 @@ const site = {
 
     // ── 4. Markdown negotiation ──────────────────────────────────────────────
     // An agent that asks for markdown gets this page's llms text at the same
-    // URL. Browsers never send `text/markdown`, and a bare `*/*` is no
-    // preference — HTML stays the page's primary representation. A route
+    // URL (wantsMarkdown). Browsers never send `text/markdown`, and a bare
+    // `*/*` is no preference — HTML stays the page's primary representation. A route
     // without a text falls through too: serving what we have beats a 406.
-    if ((request.headers.get('accept') || '').includes('text/markdown')) {
+    if (wantsMarkdown(request)) {
       const md = await tryServeMarkdown(env, url, locale, route);
       if (md) return md;
     }
