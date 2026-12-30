@@ -261,6 +261,100 @@ if (PAGE === undefined) {
   const language = DEFAULT_LOCALE;
   const t = textsOf('src/shared/ai-chat', language);
 
+  test.describe('the place of the chat', () => {
+    /** What turns while something is on its way. Under a widget it is still drawn, and is told to nobody. */
+    const spinner = (page, told = true) => page.getByRole('img', { name: textsOf('src/shared/ui/LoadingSpinner', language).loading, exact: true, includeHidden: !told });
+
+    test('is as large before the chat is there as with it, and says that it is on its way', async ({ page, check, chat }) => {
+      let letCome;
+      const held = new Promise((resolve) => (letCome = resolve));
+      await page.route(({ pathname }) => pathname.endsWith('.js'), async (route) => {
+        await held;
+        await route.fallback();
+      });
+      await check.wait();
+      await page.goto(at(language, PAGE), { waitUntil: 'commit' });
+      await expect(spinner(page)).toBeVisible();
+      // Nobody sees the page before its styles are there, and a test may.
+      await page.waitForFunction(() => [...document.querySelectorAll('link[rel="stylesheet"]')].every(({ sheet }) => sheet !== null));
+      const place = page.locator('.ai-chat');
+      const before = await place.boundingBox();
+      letCome();
+      await expect(check.widget).toBeVisible();
+      await expect(page.getByLabel(t.carbon.input_ariaLabel)).toBeVisible();
+      expect(await place.boundingBox()).toEqual(before);
+      expect(chat.written()).toEqual([]);
+    });
+
+    test('holds the card of the check in one size, with a spinner until the widget has something to show', async ({ page, check, chat }) => {
+      const card = page.locator('.ai-chat__check-card');
+      const letCome = check.hold();
+      await check.wait();
+      check.empty();
+      await chat.open(language);
+      await expect(spinner(page)).toBeVisible();
+      const before = await card.boundingBox();
+      await letCome();
+      await expect(check.widget, 'the widget, with nothing in it').toBeAttached();
+      await expect(spinner(page), 'the spinner, for a screen reader').toHaveCount(0);
+      await expect(spinner(page, false), 'the spinner, on the screen').toBeVisible();
+      expect(await card.boundingBox(), 'the card around a widget with nothing in it').toEqual(before);
+      await check.fill();
+      expect(await card.boundingBox(), 'the card around the widget').toEqual(before);
+      const [within, around] = [await spinner(page, false).boundingBox(), await check.widget.boundingBox()];
+      const covered = await check.widget.evaluate((widget, [x, y]) => document.elementFromPoint(x, y) === widget, [within.x + within.width / 2, within.y + within.height / 2]);
+      expect(covered, `the widget (${JSON.stringify(around)}) stands over the spinner (${JSON.stringify(within)})`).toBe(true);
+      await check.pass();
+      await expect(card).toHaveCount(0);
+      expect(chat.written()).toEqual([]);
+    });
+
+    test('keeps neither the spinner nor an empty place in the card once the script did not come', async ({ page, check, chat }) => {
+      check.lose();
+      await chat.open(language);
+      await chat.reads(t.errors.turnstileLoad);
+      await expect(spinner(page, false)).toHaveCount(0);
+      const [said, button] = [await page.getByRole('alert').boundingBox(), await page.getByRole('button', { name: t.retry }).boundingBox()];
+      expect(button.y - said.y - said.height, 'the room between what is said and the button').toBeLessThan(40);
+    });
+
+    test('shows the widget whole on a phone of any width, no wider than what is said over it, and in its own size where there is room', async ({ page, check, chat }) => {
+      await check.wait();
+      await chat.open(language);
+      await expect(check.widget).toBeVisible();
+      await check.fail();
+      await chat.reads(t.errors.turnstile);
+      const said = page.getByRole('alert');
+      /** How many pixels of the widget's width are cut off by what it stands in. */
+      const cut = async () => {
+        await check.widget.scrollIntoViewIfNeeded();
+        return check.widget.evaluate(
+          (widget) =>
+            new Promise((tell) => {
+              new IntersectionObserver(([{ boundingClientRect, intersectionRect }], observer) => {
+                observer.disconnect();
+                tell(Math.round(boundingClientRect.width - intersectionRect.width));
+              }).observe(widget);
+            })
+        );
+      };
+      const less = {};
+      const narrow = {};
+      for (let width = 320; width <= 480; width += 4) {
+        await page.setViewportSize({ width, height: 900 });
+        const pixels = await cut();
+        if (pixels > 0) less[width] = pixels;
+        const missing = Math.round((await check.widget.boundingBox()).width - (await said.boundingBox()).width);
+        if (missing > 0) narrow[width] = missing;
+      }
+      expect(less, 'the pixels that are cut off the widget, by the width of the screen').toEqual({});
+      expect(narrow, 'the pixels what is said is narrower than the widget, by the width of the screen').toEqual({});
+      await page.setViewportSize({ width: 1280, height: 900 });
+      expect((await check.widget.boundingBox()).width).toBe(300);
+      expect(chat.written()).toEqual([]);
+    });
+  });
+
   test.describe('the security check', () => {
     test('a script that hangs is said after ten seconds, and opens the chat when it comes after all', async ({ page, check, chat }) => {
       const letCome = check.hold();

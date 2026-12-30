@@ -13,8 +13,9 @@
  * What the chat (chat.spec.js) and a form of a site stand behind: the
  * security check, Cloudflare's Turnstile. No run asks Cloudflare for it. It is
  * stood in for by a script that does what the site has to let it do: it draws
- * a widget where it is told to, hands over a token once, and takes the widget
- * away. A test says what becomes of the check: whether its script comes,
+ * a widget where it is told to, in the size Turnstile draws it in, hands over
+ * a token once, and takes the widget away. A test says what becomes of the
+ * check: whether its script comes, whether the widget has something to show,
  * whether it is passed by itself, and when it is passed or fails.
  *
  * And the texts the pages are drawn with, read from the files the application
@@ -38,8 +39,13 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
  */
 export const textsOf = (folder, language) => JSON.parse(readFileSync(path.join(ROOT, folder, fileIn('lang', language, 'json')), 'utf8'));
 
-/** The script of the check. A widget is drawn as an element of its own, and a token is good for one use: every pass brings another. */
-const widgets = (/** @type {boolean} */ passes) => `{
+/**
+ * The script of the check. A widget is drawn as an element of its own, and a
+ * token is good for one use: every pass brings another. The size is the one
+ * Turnstile names for its widget ("normal"), whatever room a page has for it.
+ * Its frame has none before its content comes.
+ */
+const widgets = (/** @type {boolean} */ passes, /** @type {boolean} */ filled) => `{
   const drawn = new Map();
   let made = 0;
   let given = 0;
@@ -47,10 +53,16 @@ const widgets = (/** @type {boolean} */ passes) => `{
     window.check.passed.push(Date.now());
     widget.options.callback('pass-' + ++given);
   };
+  const fill = ({ element }) => {
+    element.style.inlineSize = '300px';
+    element.style.blockSize = '65px';
+    element.textContent = 'The security check';
+  };
   const turn = (name) => setTimeout(() => window.check.passes && drawn.has(name) && pass(drawn.get(name)), 0);
   window.check = {
     passes: ${passes},
     passed: [],
+    fill: () => [...drawn.values()].forEach(fill),
     pass: () => [...drawn.values()].forEach(pass),
     fail: () => [...drawn.values()].forEach((widget) => widget.options['error-callback']()),
   };
@@ -59,9 +71,9 @@ const widgets = (/** @type {boolean} */ passes) => `{
       const name = 'widget-' + ++made;
       const element = document.createElement('div');
       element.setAttribute('data-testid', 'security-check');
-      element.textContent = 'The security check';
       place.append(element);
       drawn.set(name, { element, options });
+      if (${filled}) fill(drawn.get(name));
       turn(name);
       return name;
     },
@@ -79,6 +91,7 @@ export const test = base.extend({
   check: async ({ context, page }, use) => {
     let comes = true;
     let passes = true;
+    let filled = true;
     /** The requests for the script that are left on their way. Null while each is answered. */
     let held = null;
     const check = {
@@ -109,6 +122,10 @@ export const test = base.extend({
         comes = true;
         held = null;
       },
+      /** From here on a widget is drawn with nothing in it, as Turnstile's is while its content is on the way. */
+      empty: () => void (filled = false),
+      /** The content of the widgets that are drawn has come. */
+      fill: () => page.evaluate(() => window.check.fill()),
       /** From here on the check is passed when the test says so, in the page that is open and in those that are opened. */
       wait: async () => {
         passes = false;
@@ -121,7 +138,7 @@ export const test = base.extend({
     };
     await context.route('https://challenges.cloudflare.com/**', async (route) => {
       check.asked += 1;
-      const answer = () => route.fulfill({ contentType: 'text/javascript', body: widgets(passes) });
+      const answer = () => route.fulfill({ contentType: 'text/javascript', body: widgets(passes, filled) });
       // A script that is lost is refused with everything else that is asked of another host (hydration.js).
       if (!comes) return route.fallback();
       if (held === null) return answer();
