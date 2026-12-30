@@ -16,9 +16,8 @@
 @use '@carbon/react/scss/breakpoint' as bp;
 @use '@carbon/react/scss/config' as config;
 
-// The size Turnstile draws its widget in ("normal").
+// The width Turnstile draws its widget in (shared/ui/TurnstilePlace).
 $turnstile-inline-size: 300px;
-$turnstile-block-size: 65px;
 
 // Carbon AI Chat renders inside a shadow root, so nothing here leaks into it
 // and none of its styles leak out — only the host box is ours to size.
@@ -136,61 +135,9 @@ $turnstile-block-size: 65px;
     }
   }
 
-  // The place of the widget. It has the widget's size before the widget is
-  // there, so the card does not change under the visitor's eyes. Turnstile
-  // draws in a fixed size, and where the card has less room the whole place is
-  // drawn smaller: by the room there is (the card, less its border and the
-  // least it keeps beside the widget) over the size of the widget. Not every
-  // browser divides a length by a length yet. The tangent of the angle the two
-  // make is the same number. A transform does not change layout: the margins
-  // take back what the scale left empty.
-  &__turnstile {
-    --turnstile-scale: min(1, tan(atan2(100cqi - 2px - 2 * #{spacing.$spacing-02}, #{$turnstile-inline-size})));
-
-    display: grid;
-    flex-shrink: 0;
-    block-size: $turnstile-block-size;
-    inline-size: $turnstile-inline-size;
-    margin-block: calc(#{$turnstile-block-size} * (var(--turnstile-scale) - 1) / 2);
-    margin-inline-end: calc(#{$turnstile-inline-size} * (var(--turnstile-scale) - 1));
-    transform: scale(var(--turnstile-scale));
-    transform-origin: left center;
-
-    &[hidden] {
-      display: none;
-    }
-  }
-
-  // One over the other, the widget on top.
-  &__turnstile-spinner,
-  &__turnstile-widget {
-    grid-area: 1 / 1;
-    min-inline-size: 0;
-  }
-
-  &__turnstile-widget {
-    z-index: 1;
-  }
-
-  &__turnstile-spinner {
-    place-self: center;
-
-    .loading-spinner-inline {
-      min-block-size: 0;
-      padding: 0;
-    }
-
-    .#{config.$prefix}--loading {
-      inline-size: 2rem;
-    }
-  }
-
   // On a line of text the circle stands above the foot of the line, and turns
   // beside its own middle.
-  &__loading,
-  &__turnstile-spinner {
-    .#{config.$prefix}--loading__svg {
-      display: block;
-    }
+  &__loading .#{config.$prefix}--loading__svg {
+    display: block;
   }
 }

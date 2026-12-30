@@ -1,0 +1,59 @@
+@use '@carbon/react/scss/config' as config;
+
+// The size Turnstile draws its widget in ("normal").
+$inline-size: 300px;
+$block-size: 65px;
+
+// As wide as the widget, or as wide as what it stands in where that is less,
+// and as high as the widget is then.
+.turnstile-place {
+  container-type: inline-size;
+  flex-shrink: 0;
+  aspect-ratio: calc(300 / 65);
+  inline-size: $inline-size;
+  max-inline-size: 100%;
+  min-block-size: 0;
+
+  // The widget is given its full size and is drawn smaller as a whole. Left to
+  // itself its frame takes the width there is, and cuts off its own words. The
+  // scale is the width of the place over the width of the widget. Not every
+  // browser divides a length by a length yet. The tangent of the angle the two
+  // make is the same number.
+  &__scaled {
+    display: grid;
+    block-size: $block-size;
+    inline-size: $inline-size;
+    transform: scale(min(1, tan(atan2(100cqi, #{$inline-size}))));
+    transform-origin: left top;
+  }
+
+  // One over the other, the widget on top.
+  &__spinner,
+  &__widget {
+    grid-area: 1 / 1;
+    min-inline-size: 0;
+  }
+
+  &__widget {
+    z-index: 1;
+  }
+
+  &__spinner {
+    place-self: center;
+
+    .loading-spinner-inline {
+      min-block-size: 0;
+      padding: 0;
+    }
+
+    .#{config.$prefix}--loading {
+      inline-size: 2rem;
+    }
+
+    // On a line of text the circle stands above the foot of the line, and
+    // turns beside its own middle.
+    .#{config.$prefix}--loading__svg {
+      display: block;
+    }
+  }
+}

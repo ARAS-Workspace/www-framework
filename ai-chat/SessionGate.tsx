@@ -4,10 +4,11 @@ import { Button, InlineNotification } from '@carbon/react';
 import { useLang, useLocale } from '@shared/i18n';
 import { loadTurnstile } from '@shared/lib/turnstile';
 import { isLightTheme, useTheme } from '@shared/theme';
-import { LoadingSpinner } from '@shared/ui/LoadingSpinner';
+import { TurnstilePlace } from '@shared/ui/TurnstilePlace';
 
 import { AI_WORKER_ENDPOINT, AI_WORKER_ROUTES, TURNSTILE_SITE_KEY, type WorkerErrorBody } from './config';
 import { onSessionChange, sessionState, useSessionState, writeSession } from './session';
+import { useReleasedStyles } from './useReleasedStyles';
 import en from './lang.en.json';
 import tr from './lang.tr.json';
 
@@ -180,17 +181,7 @@ const SessionCheck: React.FC<{ card: RefObject<HTMLDivElement | null>; expired: 
             <InlineNotification kind="info" lowContrast hideCloseButton title={t.expired.title} subtitle={t.expired.text} />
           )
         )}
-        {/* The spinner stands under the widget. Turnstile does not tell when
-            its frame has something to show, and what it shows covers the
-            spinner. A screen reader hears of it until the widget is there. */}
-        <div className="ai-chat__turnstile" hidden={failure !== null && !drawn}>
-          {failure === null && (
-            <div className="ai-chat__turnstile-spinner" aria-hidden={drawn}>
-              <LoadingSpinner small />
-            </div>
-          )}
-          <div className="ai-chat__turnstile-widget" ref={place} />
-        </div>
+        <TurnstilePlace widget={place} drawn={drawn} failed={failure !== null} />
         {failure !== null && (
           <Button kind="tertiary" size="md" onClick={retry}>
             {t.retry}
@@ -221,6 +212,7 @@ export const SessionGate: React.FC<SessionGateProps> = ({ children, onReturn }) 
   const closed = state !== 'open';
   const frame = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
+  useReleasedStyles(frame);
 
   // Where the keyboard was when things changed. It is read before the change is
   // drawn, because a part that goes out of reach, or off the screen, lets go of it.
