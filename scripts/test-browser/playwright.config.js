@@ -12,8 +12,13 @@
 /**
  * The browser suite: every page of the built site, opened in a browser, with
  * what goes wrong while it takes its document over followed, and every link
- * the pages draw (hydration.js). And the question that goes before a visit
- * is measured, with what reaches Cloudflare (measurement.spec.js).
+ * the pages draw (hydration.js). The question that goes before a visit is
+ * measured, with what reaches Cloudflare (measurement.spec.js). And the chat
+ * with the assistant, with what reaches its worker (chat.spec.js).
+ *
+ * A site that has something of its own to ask puts it under
+ * scripts/test-browser of its repository: a file there that ends in .spec.js
+ * is run with the others.
  *
  * Like the worker's contract suite it runs against the production artefact,
  * `wrangler pages dev` over the built `dist/`, the same worker and the same
@@ -50,7 +55,8 @@ const PORT = Number(process.env.TEST_BROWSER_PORT) || 8791;
 const BASE = `http://127.0.0.1:${PORT}`;
 
 export default defineConfig({
-  testDir: '.',
+  testDir: ROOT,
+  testMatch: ['tools/scripts/test-browser/*.spec.js', 'scripts/test-browser/*.spec.js'],
   // Playwright's own records of a run. build/ is ignored by the repository.
   outputDir: path.join(ROOT, 'build/test-browser'),
   fullyParallel: true,
