@@ -125,6 +125,8 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
   const processSvg = useCallback((svgElement: SVGElement): string => {
     svgElement.style.maxWidth = '100%';
     svgElement.style.height = 'auto';
+    // The library writes its own word for the kind of diagram there.
+    svgElement.setAttribute('aria-roledescription', t.diagram);
 
     const viewBox = svgElement.getAttribute('viewBox');
     if (viewBox) {
@@ -153,7 +155,7 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
     });
 
     return svgElement.outerHTML;
-  }, []);
+  }, [t.diagram]);
 
   const cleanAndStoreSvg = useCallback((svgElement: SVGElement) => {
     const cleanSvg = svgElement.cloneNode(true) as SVGElement;
@@ -558,6 +560,7 @@ const MermaidInner: React.FC<MermaidProps> = ({ chart }) => {
         open={isFullscreen}
         onRequestClose={() => setIsFullscreen(false)}
         modalHeading=""
+        closeButtonLabel={t.modal.close}
         primaryButtonText={t.modal.close}
         secondaryButtonText=""
         onRequestSubmit={() => setIsFullscreen(false)}
