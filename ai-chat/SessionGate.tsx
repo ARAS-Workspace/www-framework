@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { Button, InlineNotification, SkeletonPlaceholder } from '@carbon/react';
+import { Button, InlineNotification } from '@carbon/react';
 
 import { useLang, useLocale } from '@shared/i18n';
 import { loadTurnstile } from '@shared/lib/turnstile';
 import { isLightTheme, useTheme } from '@shared/theme';
+import { LoadingSpinner } from '@shared/ui/LoadingSpinner';
 
 import { AI_WORKER_ENDPOINT, AI_WORKER_ROUTES, TURNSTILE_SITE_KEY, type WorkerErrorBody } from './config';
 import { onSessionChange, sessionState, useSessionState, writeSession } from './session';
@@ -56,7 +57,7 @@ const SessionCheck: React.FC<{ card: RefObject<HTMLDivElement | null>; expired: 
   const { theme } = useTheme();
   const t = useLang(lang);
   const [failure, setFailure] = useState<string | null>(null);
-  // Whether the widget is in its place. Up to then a placeholder holds it.
+  // Whether the widget is in its place. It may have nothing to show yet.
   const [drawn, setDrawn] = useState(false);
   // Counted up by the button: each count draws the widget anew, and asks for
   // the script again where it did not load.
@@ -179,8 +180,17 @@ const SessionCheck: React.FC<{ card: RefObject<HTMLDivElement | null>; expired: 
             <InlineNotification kind="info" lowContrast hideCloseButton title={t.expired.title} subtitle={t.expired.text} />
           )
         )}
-        {!drawn && failure === null && <SkeletonPlaceholder className="ai-chat__turnstile-place" />}
-        <div className="ai-chat__turnstile" ref={place} />
+        {/* The spinner stands under the widget. Turnstile does not tell when
+            its frame has something to show, and what it shows covers the
+            spinner. A screen reader hears of it until the widget is there. */}
+        <div className="ai-chat__turnstile" hidden={failure !== null && !drawn}>
+          {failure === null && (
+            <div className="ai-chat__turnstile-spinner" aria-hidden={drawn}>
+              <LoadingSpinner small />
+            </div>
+          )}
+          <div className="ai-chat__turnstile-widget" ref={place} />
+        </div>
         {failure !== null && (
           <Button kind="tertiary" size="md" onClick={retry}>
             {t.retry}

@@ -19,11 +19,12 @@ import type {
   LanguagePack,
   MessageRequest,
 } from '@carbon/ai-chat';
-import { InlineNotification, SkeletonPlaceholder } from '@carbon/react';
+import { InlineNotification } from '@carbon/react';
 
 import { useIsClient } from '@shared/lib/useIsClient';
 import { useLocale, useLang } from '@shared/i18n';
 import { useTheme, type AppTheme } from '@shared/theme';
+import { LoadingSpinner } from '@shared/ui/LoadingSpinner';
 
 import { AI_WORKER_ENDPOINT, AI_WORKER_ROUTES, isAiChatConfigured, type WorkerErrorBody } from './config';
 import { MESSAGE_TEXT } from './messageText';
@@ -626,12 +627,14 @@ const AIChatAssistant: React.FC<AIChatAssistantProps> = ({ greeting, storageKey 
     );
   }
 
-  // Prerender and first paint: a skeleton the same size as the chat, so the
-  // page does not jump when the widget mounts.
+  // Prerender and first paint: the frame of the chat with a spinner in it, the
+  // same size as the chat, so the page does not jump when the widget mounts.
   if (!isClient || !isLoaded) {
     return (
       <div className="ai-chat">
-        <SkeletonPlaceholder className="ai-chat__skeleton" />
+        <div className="ai-chat__loading">
+          <LoadingSpinner />
+        </div>
       </div>
     );
   }

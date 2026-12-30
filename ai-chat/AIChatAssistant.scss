@@ -16,6 +16,10 @@
 @use '@carbon/react/scss/breakpoint' as bp;
 @use '@carbon/react/scss/config' as config;
 
+// The size Turnstile draws its widget in ("normal").
+$turnstile-inline-size: 300px;
+$turnstile-block-size: 65px;
+
 // Carbon AI Chat renders inside a shadow root, so nothing here leaks into it
 // and none of its styles leak out — only the host box is ours to size.
 //
@@ -43,10 +47,19 @@
   }
 
   &__element,
-  &__skeleton {
+  &__loading {
     block-size: var(--ai-chat-block-size);
     inline-size: 100%;
     max-inline-size: 100%;
+    border: 1px solid theme.$border-subtle-01;
+    border-radius: 8px;
+  }
+
+  // The frame of the chat while the chat is on its way.
+  &__loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
 
   &__element {
@@ -56,8 +69,6 @@
     --cds-aichat-messages-min-width: 0px;
 
     display: block;
-    border: 1px solid theme.$border-subtle-01;
-    border-radius: 8px;
     // Long code blocks and URLs scroll inside the chat instead of stretching
     // the page around it.
     overflow: hidden;
@@ -78,8 +89,11 @@
   }
 
   // The security check, over the chat. It takes no room of its own, so passing
-  // it moves nothing on the page.
+  // it moves nothing on the page. What stands in it is measured by its width
+  // (cqi), and not by the width of the screen: the page around the chat takes
+  // its part of that, and not the same part on every screen.
   &__check {
+    container-type: inline-size;
     position: absolute;
     inset: 0;
     display: flex;
@@ -97,6 +111,8 @@
     max-inline-size: min(100%, 24rem); // Narrow enough to leave the conversation in sight around it.
     overflow-y: auto;
     padding: spacing.$spacing-05;
+    // On a phone the widget comes first, and the card gives up its own room beside it.
+    padding-inline: clamp(#{spacing.$spacing-02}, (100cqi - #{$turnstile-inline-size} - 2px) / 2, #{spacing.$spacing-05});
     background: theme.$layer-01;
     border: 1px solid theme.$border-subtle-01;
     border-radius: 8px;
@@ -110,11 +126,6 @@
       outline-offset: -2px;
     }
 
-    // A narrow phone has no room to spare beside the widget.
-    @media (max-width: 25rem) {
-      padding-inline: spacing.$spacing-02;
-    }
-
     // Carbon floors an inline notification at 18rem. On any phone under
     // ~384px that is wider than the room there is, and the clip above would
     // swallow its right edge, with the text that says why the check failed.
@@ -125,36 +136,61 @@
     }
   }
 
-  // Turnstile renders an iframe of a fixed 300 by 65 pixels. The placeholder
-  // holds its place until it is there. Under a ~396px viewport the column is
-  // narrower than that, so both are drawn smaller. A transform does not change
-  // layout: the margin takes back what the scale left empty.
-  &__turnstile,
-  &__turnstile-place {
-    --turnstile-scale: 1;
+  // The place of the widget. It has the widget's size before the widget is
+  // there, so the card does not change under the visitor's eyes. Turnstile
+  // draws in a fixed size, and where the card has less room the whole place is
+  // drawn smaller: by the room there is (the card, less its border and the
+  // least it keeps beside the widget) over the size of the widget. Not every
+  // browser divides a length by a length yet. The tangent of the angle the two
+  // make is the same number. A transform does not change layout: the margins
+  // take back what the scale left empty.
+  &__turnstile {
+    --turnstile-scale: min(1, tan(atan2(100cqi - 2px - 2 * #{spacing.$spacing-02}, #{$turnstile-inline-size})));
 
+    display: grid;
     flex-shrink: 0;
-    inline-size: 300px;
-    margin-inline-end: calc(300px * (var(--turnstile-scale) - 1));
+    block-size: $turnstile-block-size;
+    inline-size: $turnstile-inline-size;
+    margin-block: calc(#{$turnstile-block-size} * (var(--turnstile-scale) - 1) / 2);
+    margin-inline-end: calc(#{$turnstile-inline-size} * (var(--turnstile-scale) - 1));
     transform: scale(var(--turnstile-scale));
     transform-origin: left center;
 
-    // 400px viewport → 304px column, less the card: 300 × 0.82 = 246px.
-    @media (max-width: 25rem) {
-      --turnstile-scale: 0.82;
-    }
-
-    // 320px viewport → 224px column, less the card: 300 × 0.65 = 195px.
-    @media (max-width: 20rem) {
-      --turnstile-scale: 0.65;
+    &[hidden] {
+      display: none;
     }
   }
 
-  &__turnstile:empty {
-    display: none;
+  // One over the other, the widget on top.
+  &__turnstile-spinner,
+  &__turnstile-widget {
+    grid-area: 1 / 1;
+    min-inline-size: 0;
   }
 
-  &__turnstile-place {
-    block-size: 65px;
+  &__turnstile-widget {
+    z-index: 1;
+  }
+
+  &__turnstile-spinner {
+    place-self: center;
+
+    .loading-spinner-inline {
+      min-block-size: 0;
+      padding: 0;
+    }
+
+    .#{config.$prefix}--loading {
+      inline-size: 2rem;
+    }
+  }
+
+  // On a line of text the circle stands above the foot of the line, and turns
+  // beside its own middle.
+  &__loading,
+  &__turnstile-spinner {
+    .#{config.$prefix}--loading__svg {
+      display: block;
+    }
   }
 }
