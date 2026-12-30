@@ -23,10 +23,10 @@ metin durur.
 
 Her sitenin kökünde durur ve üç dalı getirir.
 
-| Komut                   | Yaptığı iş                                                                                           |
-|-------------------------|------------------------------------------------------------------------------------------------------|
-| `./framework.sh`        | Sitenin gösterdiği commit'leri getirir. Klondan sonra boş gelen üç klasörü doldurur.                 |
-| `./framework.sh update` | Her dalın en yeni commit'ini getirir, paketleri yeniden kurar ve kilit dosyasında tek React bırakır. |
+| Komut                   | Yaptığı iş                                                                                                            |
+|-------------------------|-----------------------------------------------------------------------------------------------------------------------|
+| `./framework.sh`        | Sitenin gösterdiği commit'leri getirir. Klondan sonra boş gelen üç klasörü doldurur.                                  |
+| `./framework.sh update` | Her dalın en yeni commit'ini getirir, sitenin ve araçların paketlerini kurar ve kilit dosyasında tek React bırakır.   |
 
 Betik her koştuğunda şunları da yapar:
 
@@ -51,14 +51,36 @@ değişikliğin üzerine yazacaksa durur.
 npm ci
 ```
 
+Araçların kendi paketleri vardır. Derleme, testler ve `llms` üreticisi onları
+kullanır.
+
+```bash
+npm --prefix tools/scripts ci
+```
+
+```bash
+npm --prefix tools/agentic-data-builder ci
+```
+
 ### Ortak Bir Parçayı Değiştirmek
 
 1. Değişikliği kendi klasöründe yapın, orada commit'leyin ve kendi dalına itin.
-2. Her sitede yenisini alın, testleri çalıştırın ve commit'leyin.
+2. Her sitede yenisini alın.
 
    ```bash
    ./framework.sh update
    ```
+
+3. `npm run generate-llms` komutuyla `llms` metinlerini yeniden üretin.
+4. `npm run test:structure`, `npm run test:carbon-texts`, `npm run prod`,
+   `npm run test:worker` ve `npm run test:browser` komutlarını bu sırayla
+   çalıştırın. Playwright'ın sürümü değiştiyse önce test tarayıcılarını kurun.
+
+   ```bash
+   (cd tools/scripts && npx playwright install --only-shell chromium firefox webkit)
+   ```
+
+5. Sitede değişenleri commit'leyin.
 
 ### Yeni Bir Site
 

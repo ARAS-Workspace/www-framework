@@ -24,10 +24,10 @@ text.
 
 It stands in the root of every site and brings the three branches.
 
-| Command                 | What it does                                                                                               |
-|-------------------------|------------------------------------------------------------------------------------------------------------|
-| `./framework.sh`        | Brings the commits the site names. It fills the three folders, which a clone leaves empty.                 |
-| `./framework.sh update` | Brings the newest commit of each branch, installs the packages again and holds the lock file to one React. |
+| Command                 | What it does                                                                                                                      |
+|-------------------------|-----------------------------------------------------------------------------------------------------------------------------------|
+| `./framework.sh`        | Brings the commits the site names. It fills the three folders, which a clone leaves empty.                                        |
+| `./framework.sh update` | Brings the newest commit of each branch, installs the packages of the site and of the tools and holds the lock file to one React. |
 
 Each run also does the following:
 
@@ -54,14 +54,36 @@ and it stops where it would write over a change that is not committed.
 npm ci
 ```
 
+The tools have packages of their own. The build, the tests and the `llms`
+generator use them.
+
+```bash
+npm --prefix tools/scripts ci
+```
+
+```bash
+npm --prefix tools/agentic-data-builder ci
+```
+
 ### Changing a Shared Part
 
 1. Make the change in its folder, commit it there and push it to its branch.
-2. In each site, bring it, run the tests and commit.
+2. In each site, bring it.
 
    ```bash
    ./framework.sh update
    ```
+
+3. Write the `llms` texts anew with `npm run generate-llms`.
+4. Run `npm run test:structure`, `npm run test:carbon-texts`, `npm run prod`,
+   `npm run test:worker` and `npm run test:browser`, in this order. If the
+   version of Playwright has changed, install the test browsers first.
+
+   ```bash
+   (cd tools/scripts && npx playwright install --only-shell chromium firefox webkit)
+   ```
+
+5. Commit what has changed in the site.
 
 ### A New Site
 
