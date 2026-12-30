@@ -31,18 +31,14 @@
  *   npm run test:carbon-texts
  */
 
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { readCarbonTexts } from './lib/carbon-texts.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const LANG = 'src/shared/ai-chat/lang.en.json';
 const GROUP = 'carbon';
-const PACKAGE = 'node_modules/@carbon/ai-chat';
-// The file of the package that holds its English pack. The package gives the
-// pack no name of its own, so it is found among what this file exports: the
-// object that holds the texts asked for.
-const PACK = `${PACKAGE}/dist/es/chat.languageUtils.js`;
 
 const log = (msg) => console.log(`[test-carbon-texts] ${msg}`);
 const die = (msg) => {
@@ -54,16 +50,7 @@ const ours = JSON.parse(readFileSync(path.join(ROOT, LANG), 'utf8'))[GROUP];
 if (!ours || typeof ours !== 'object' || Object.keys(ours).length === 0) die(`${LANG} holds no "${GROUP}" group`);
 const keys = Object.keys(ours);
 
-if (!existsSync(path.join(ROOT, PACK))) {
-  die(`${PACK} is not there: the package is not installed (npm ci), or it keeps its texts elsewhere now`);
-}
-const { version } = JSON.parse(readFileSync(path.join(ROOT, PACKAGE, 'package.json'), 'utf8'));
-const exported = Object.values(await import(pathToFileURL(path.join(ROOT, PACK)).href));
-// How many of the keys asked for an exported value holds a text for.
-const held = (value) => (value && typeof value === 'object' ? keys.filter((key) => typeof value[key] === 'string').length : 0);
-/** @type {Record<string, string> | null} */
-const pack = exported.reduce((best, value) => (held(value) > held(best) ? value : best), null);
-if (!pack) die(`${PACK} exports no object that holds a text of the chat: the package keeps its texts elsewhere now`);
+const { version, pack } = await readCarbonTexts(ROOT, keys).catch((error) => die(error.message));
 
 log(`@carbon/ai-chat ${version}: its English pack holds ${Object.keys(pack).length} texts, the lang file copies ${keys.length} of them`);
 let differ = 0;

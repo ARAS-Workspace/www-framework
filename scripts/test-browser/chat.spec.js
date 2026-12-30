@@ -39,8 +39,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readCarbonTexts } from '../lib/carbon-texts.js';
 import { documentFile, readSite } from '../lib/site.js';
 import { expect, at, settled, ROUTES, LOCALES, DEFAULT_LOCALE, THEMES } from './hydration.js';
+import { listen, textsIn, toldOf } from './names.js';
 import { test as base, textsOf } from './stand-ins.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -59,22 +61,6 @@ const SESSION = 15 * MINUTE;
 const SHORT = 3 * MINUTE;
 /** Past the end of a short session. The library gives an answer 150 seconds, and no question here takes that long unless it is what the test is about. */
 const PAST_SHORT = 125 * SECOND;
-
-/** Writes down what a screen reader is told. It stands in the page for a moment, until the next word takes its place. */
-const TOLD = () => {
-  window.told = [];
-  const { attachShadow } = Element.prototype;
-  Element.prototype.attachShadow = function (init) {
-    const root = attachShadow.call(this, init);
-    new MutationObserver((changes) => {
-      for (const { target } of changes) {
-        const region = target.parentElement?.closest('[aria-live]') ?? target;
-        if (region.textContent) window.told.push(region.textContent);
-      }
-    }).observe(root, { childList: true, characterData: true, subtree: true });
-    return root;
-  };
-};
 
 /** One event of an answer, as the worker writes it. */
 const event = (name, data) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -258,14 +244,14 @@ if (PAGE === undefined) {
 
       test('an answer that never comes is given up, in the words of the page', async ({ page, chat }) => {
         chat.worker.answers = () => new Promise(() => {});
-        await page.addInitScript(TOLD);
+        await page.addInitScript(listen);
         await page.clock.install();
         await chat.open(language);
         await chat.ask('one');
         await expect.poll(() => chat.of('chat').length, 'the questions the worker has').toBe(1);
         await page.clock.fastForward(155 * SECOND);
         await chat.reads(t.carbon.errors_singleMessage);
-        await expect.poll(() => page.evaluate(() => window.told.join('\n')), 'what a screen reader is told').toContain(t.carbon.errors_ariaMessageFailed);
+        await expect.poll(async () => (await toldOf(page)).join('\n'), 'what a screen reader is told').toContain(t.carbon.errors_ariaMessageFailed);
         // The library writes lines of its own about it.
         expect(chat.written().filter((line) => !line.includes('[Chat] An error'))).toEqual([]);
       });
@@ -534,6 +520,96 @@ if (PAGE === undefined) {
         await chat.ask('two');
         await chat.reads(answerTo('two'));
         expect(chat.written()).toEqual([]);
+      });
+    }
+  });
+
+  test.describe('the words of the library', () => {
+    /** The language of the pack the library ships with. */
+    const PACK_LANGUAGE = 'en';
+    /**
+     * The library has a text for the marks that fold a block of code, and
+     * draws its own English ones whatever it is given (@carbon/ai-chat 1.17).
+     * A version that takes ours makes the test fail: then they are given to it
+     * and taken out of here.
+     */
+    const NOT_TAKEN = ['codeSnippet_foldCollapse', 'codeSnippet_foldExpand'];
+    /** An answer with what a model may write in one: a list, a table of more rows than are shown at once, a long block of code that can be folded and a link. */
+    const RICH = [
+      '- bir\n- iki\n',
+      `| ad | oran |\n|---|---|\n${Array.from({ length: 14 }, (_, row) => `| satır${row} | %${row} |`).join('\n')}\n`,
+      `\`\`\`js\nfunction hesap() {\n${Array.from({ length: 24 }, (_, line) => `  satir(${line});`).join('\n')}\n}\n\`\`\`\n`,
+      '[bağlantı](https://example.com)\n\nson söz',
+    ].join('\n');
+
+    /**
+     * A text of the pack as it may stand in a page, as a pattern: its places
+     * are filled, and where it counts it stands in one of its forms.
+     */
+    const asItStands = (text) => {
+      let pattern = '';
+      for (let from = 0; from < text.length; ) {
+        if (text[from] !== '{') {
+          pattern += text[from].replace(/[.*+?^$()|[\]\\]/, '\\$&');
+          from += 1;
+          continue;
+        }
+        let depth = 0;
+        let to = from;
+        do {
+          if (text[to] === '{') depth += 1;
+          if (text[to] === '}') depth -= 1;
+          to += 1;
+        } while (depth > 0);
+        const place = text.slice(from + 1, to - 1);
+        // "one {page} other {pages}": the forms are what stands in the braces.
+        const forms = /, (?:plural|select), /.test(place) ? [...place.matchAll(/\{((?:[^{}]|\{[^{}]*\})*)\}/g)].map(([, form]) => asItStands(form)) : ['.+'];
+        pattern += `(?:${forms.join('|')})`;
+        from = to;
+      }
+      return pattern;
+    };
+
+    for (const language of LOCALES.filter((name) => name !== PACK_LANGUAGE)) {
+      test(`are those of the page, in ${language}, on the screen and for a screen reader`, async ({ page, chat }) => {
+        const t = textsOf('src/shared/ai-chat', language).carbon;
+        const { pack } = await readCarbonTexts(ROOT, Object.keys(t));
+        const met = new Set();
+        const meet = async () => {
+          await settled(page);
+          for (const text of await textsIn(page.locator('.ai-chat'))) met.add(text);
+        };
+        await page.addInitScript(listen);
+        await page.clock.install();
+        chat.worker.answers = () => said(RICH);
+        await chat.open(language);
+        await chat.ask('bir');
+        await chat.reads('son söz');
+        await meet();
+        await page.reload();
+        await chat.reads('son söz');
+        await meet();
+        chat.worker.answers = () => new Promise(() => {});
+        await chat.ask('iki');
+        await expect.poll(() => chat.of('chat').length, 'the questions the worker has').toBe(2);
+        await page.clock.fastForward(155 * SECOND);
+        await chat.reads(t.errors_singleMessage);
+        await meet();
+        await page.getByRole('button', { name: t.buttons_restart }).click();
+        await chat.reads('son söz', 0);
+        await meet();
+        const told = await toldOf(page);
+        const english = Object.entries(pack).filter(([, text]) => {
+          const standing = asItStands(text);
+          // One that is nothing but places says nothing in any language.
+          if (!/\p{L}{2}/u.test(standing)) return false;
+          const whole = new RegExp(`^${standing}$`);
+          // Several words are told in one breath. A single word is looked for on its own alone.
+          const among = /\p{L}\s+\p{L}/u.test(standing) ? new RegExp(`(^|\\s)${standing}(\\s|$)`) : whole;
+          return [...met].some((words) => whole.test(words)) || told.some((words) => among.test(words));
+        });
+        const line = ([key, text]) => `${key}: ${text}`;
+        expect(english.map(line), 'what the chat says in the words of the English pack').toEqual(NOT_TAKEN.map((key) => line([key, pack[key]])));
       });
     }
   });
