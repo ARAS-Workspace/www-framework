@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Button, InlineNotification, SkeletonPlaceholder } from '@carbon/react';
 
 import { useLang, useLocale } from '@shared/i18n';
@@ -30,6 +30,18 @@ const removeWidget = (id: string): void => {
   } catch {
     // Widget already gone.
   }
+};
+
+/**
+ * The keyboard is on the card while the check stands over a half question. In
+ * Safari a key that writes or deletes still goes where the caret was left,
+ * and that is the question, out of reach as it is: the letters would stand in
+ * it back to front, and one Backspace would take all of it. The button on the
+ * card keeps its keys.
+ */
+const writeNothing = (event: KeyboardEvent<HTMLDivElement>): void => {
+  const writes = event.key.length === 1 && !event.metaKey && !event.ctrlKey;
+  if (event.target === event.currentTarget && (writes || ['Backspace', 'Delete', 'Enter'].includes(event.key))) event.preventDefault();
 };
 
 /**
@@ -149,7 +161,7 @@ const SessionCheck: React.FC<{ card: RefObject<HTMLDivElement | null>; expired: 
 
   return (
     <div className="ai-chat__check">
-      <div className="ai-chat__check-card" ref={card} tabIndex={-1}>
+      <div className="ai-chat__check-card" ref={card} tabIndex={-1} onKeyDown={writeNothing}>
         {failure !== null ? (
           <InlineNotification
             kind="error"
