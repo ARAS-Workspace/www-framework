@@ -40,10 +40,24 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 export const textsOf = (folder, language) => JSON.parse(readFileSync(path.join(ROOT, folder, fileIn('lang', language, 'json')), 'utf8'));
 
 /**
+ * What turns while something is on its way (shared/ui/LoadingSpinner), by the
+ * name a screen reader is told. One that stands under something is still
+ * drawn, and is told to nobody.
+ * @param {import('@playwright/test').Page} page
+ * @param {string} language
+ * @param {boolean} [told]
+ */
+export const spinnerOf = (page, language, told = true) =>
+  page.getByRole('img', { name: textsOf('src/shared/ui/LoadingSpinner', language).loading, exact: true, includeHidden: !told });
+
+/** The widths of the screens of phones, four pixels apart. */
+export const PHONES = Array.from({ length: 41 }, (_, step) => 320 + 4 * step);
+
+/**
  * The script of the check. A widget is drawn as an element of its own, and a
  * token is good for one use: every pass brings another. The size is the one
- * Turnstile names for its widget ("normal"), whatever room a page has for it.
- * Its frame has none before its content comes.
+ * Turnstile names for its widget ("normal"). Its frame has none before its
+ * content comes, and takes less width where it is not given all of it.
  */
 const widgets = (/** @type {boolean} */ passes, /** @type {boolean} */ filled) => `{
   const drawn = new Map();
@@ -55,6 +69,7 @@ const widgets = (/** @type {boolean} */ passes, /** @type {boolean} */ filled) =
   };
   const fill = ({ element }) => {
     element.style.inlineSize = '300px';
+    element.style.maxInlineSize = '100%';
     element.style.blockSize = '65px';
     element.textContent = 'The security check';
   };
@@ -132,6 +147,24 @@ export const test = base.extend({
         await page.evaluate(() => void (window.check && (window.check.passes = false)));
       },
       pass: () => page.evaluate(() => window.check.pass()),
+      /**
+       * The widget on a screen of a width, in pixels of its own width: what is
+       * cut off by the things it stands in, what its frame was not given, and
+       * how wide it is drawn.
+       */
+      seenAt: async (width) => {
+        await page.setViewportSize({ width, height: 900 });
+        await check.widget.scrollIntoViewIfNeeded();
+        return check.widget.evaluate(
+          (widget) =>
+            new Promise((tell) => {
+              new IntersectionObserver(([{ boundingClientRect, intersectionRect }], observer) => {
+                observer.disconnect();
+                tell({ cut: Math.round(boundingClientRect.width - intersectionRect.width), squeezed: 300 - widget.offsetWidth, drawn: Math.round(boundingClientRect.width) });
+              }).observe(widget);
+            })
+        );
+      },
       /** When the check was passed, each time, by the clock of the page. */
       passed: () => page.evaluate(() => window.check.passed),
       fail: () => page.evaluate(() => window.check.fail()),

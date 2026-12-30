@@ -43,7 +43,7 @@ import { readCarbonTexts } from '../lib/carbon-texts.js';
 import { documentFile, readSite } from '../lib/site.js';
 import { expect, at, settled, ROUTES, LOCALES, DEFAULT_LOCALE, THEMES } from './hydration.js';
 import { listen, textsIn, toldOf } from './names.js';
-import { test as base, textsOf } from './stand-ins.js';
+import { PHONES, spinnerOf, test as base, textsOf } from './stand-ins.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -88,6 +88,28 @@ const IN_PIECES = () => {
       },
     });
     return Promise.resolve(new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }));
+  };
+};
+
+/**
+ * Counts, in the page, what the style sheets that shadow roots share are used
+ * by whenever one is written anew: the roots on the page, and those that have
+ * left it. WebKit crashes over one of the second kind now and then, so they
+ * are counted in every engine.
+ */
+const COUNT_USERS = () => {
+  const roots = [];
+  window.users = { present: 0, gone: 0 };
+  const { attachShadow } = Element.prototype;
+  Element.prototype.attachShadow = function (init) {
+    const root = attachShadow.call(this, init);
+    roots.push(new WeakRef(root));
+    return root;
+  };
+  const { replaceSync } = CSSStyleSheet.prototype;
+  CSSStyleSheet.prototype.replaceSync = function (text) {
+    for (const root of roots.map((held) => held.deref())) if (root?.adoptedStyleSheets.includes(this)) window.users[root.isConnected ? 'present' : 'gone'] += 1;
+    return replaceSync.call(this, text);
   };
 };
 
@@ -262,8 +284,7 @@ if (PAGE === undefined) {
   const t = textsOf('src/shared/ai-chat', language);
 
   test.describe('the place of the chat', () => {
-    /** What turns while something is on its way. Under a widget it is still drawn, and is told to nobody. */
-    const spinner = (page, told = true) => page.getByRole('img', { name: textsOf('src/shared/ui/LoadingSpinner', language).loading, exact: true, includeHidden: !told });
+    const spinner = (page, told = true) => spinnerOf(page, language, told);
 
     test('is as large before the chat is there as with it, and says that it is on its way', async ({ page, check, chat }) => {
       let letCome;
@@ -318,6 +339,24 @@ if (PAGE === undefined) {
       expect(button.y - said.y - said.height, 'the room between what is said and the button').toBeLessThan(40);
     });
 
+    test('leaves no style behind when the visitor goes to another page and comes back', async ({ page, chat }) => {
+      await page.addInitScript(COUNT_USERS);
+      await chat.open(language);
+      await chat.ask('one');
+      await chat.reads(answerTo('one'));
+      const others = ROUTES.filter((route) => route !== PAGE).map((route) => at(language, route));
+      for (const time of ['first', 'second']) {
+        await page.evaluate((known) => [...document.querySelectorAll('a')].find((link) => known.includes(link.pathname)).click(), others);
+        await expect(page.locator('.ai-chat'), `the chat, left for the ${time} time`).toHaveCount(0);
+        await page.goBack();
+        await chat.reads(answerTo('one'));
+      }
+      const { present, gone } = await page.evaluate(() => window.users);
+      expect(present, 'the users of a sheet that was written anew').toBeGreaterThan(0);
+      expect(gone, 'those among them that had left the page').toBe(0);
+      expect(chat.written()).toEqual([]);
+    });
+
     test('shows the widget whole on a phone of any width, no wider than what is said over it, and in its own size where there is room', async ({ page, check, chat }) => {
       await check.wait();
       await chat.open(language);
@@ -325,32 +364,20 @@ if (PAGE === undefined) {
       await check.fail();
       await chat.reads(t.errors.turnstile);
       const said = page.getByRole('alert');
-      /** How many pixels of the widget's width are cut off by what it stands in. */
-      const cut = async () => {
-        await check.widget.scrollIntoViewIfNeeded();
-        return check.widget.evaluate(
-          (widget) =>
-            new Promise((tell) => {
-              new IntersectionObserver(([{ boundingClientRect, intersectionRect }], observer) => {
-                observer.disconnect();
-                tell(Math.round(boundingClientRect.width - intersectionRect.width));
-              }).observe(widget);
-            })
-        );
-      };
+      const card = page.locator('.ai-chat__check-card');
       const less = {};
       const narrow = {};
-      for (let width = 320; width <= 480; width += 4) {
-        await page.setViewportSize({ width, height: 900 });
-        const pixels = await cut();
-        if (pixels > 0) less[width] = pixels;
-        const missing = Math.round((await check.widget.boundingBox()).width - (await said.boundingBox()).width);
+      for (const width of PHONES) {
+        const { cut, squeezed, drawn } = await check.seenAt(width);
+        // The card has four pixels left at each side of a widget that fills it.
+        const room = Math.min(300, (await card.evaluate(({ clientWidth }) => clientWidth)) - 8);
+        if (cut > 0 || squeezed > 0 || room - drawn > 1) less[width] = { cut, squeezed, room, drawn };
+        const missing = Math.round(drawn - (await said.boundingBox()).width);
         if (missing > 0) narrow[width] = missing;
       }
-      expect(less, 'the pixels that are cut off the widget, by the width of the screen').toEqual({});
+      expect(less, 'the widget that is cut off, squeezed or narrower than it could be, by the width of the screen').toEqual({});
       expect(narrow, 'the pixels what is said is narrower than the widget, by the width of the screen').toEqual({});
-      await page.setViewportSize({ width: 1280, height: 900 });
-      expect((await check.widget.boundingBox()).width).toBe(300);
+      expect(await check.seenAt(1280)).toEqual({ cut: 0, squeezed: 0, drawn: 300 });
       expect(chat.written()).toEqual([]);
     });
   });
