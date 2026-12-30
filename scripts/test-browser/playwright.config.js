@@ -60,6 +60,11 @@ export default defineConfig({
   // Playwright's own records of a run. build/ is ignored by the repository.
   outputDir: path.join(ROOT, 'build/test-browser'),
   fullyParallel: true,
+  // The machine of a run stands still now and then: for eight seconds, on a
+  // runner of GitHub. What is awaited is given longer than that, and the time
+  // is spent only where it does not come.
+  timeout: 60_000,
+  expect: { timeout: 20_000 },
   // A test narrowed with .only would pass a run that skipped the rest.
   forbidOnly: !!process.env.CI,
   // On GitHub a failed step is also written onto the run as an annotation.

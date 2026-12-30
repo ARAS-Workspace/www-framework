@@ -43,10 +43,14 @@ const widgets = (/** @type {boolean} */ passes) => `{
   const drawn = new Map();
   let made = 0;
   let given = 0;
-  const pass = (widget) => widget.options.callback('pass-' + ++given);
+  const pass = (widget) => {
+    window.check.passed.push(Date.now());
+    widget.options.callback('pass-' + ++given);
+  };
   const turn = (name) => setTimeout(() => window.check.passes && drawn.has(name) && pass(drawn.get(name)), 0);
   window.check = {
     passes: ${passes},
+    passed: [],
     pass: () => [...drawn.values()].forEach(pass),
     fail: () => [...drawn.values()].forEach((widget) => widget.options['error-callback']()),
   };
@@ -111,6 +115,8 @@ export const test = base.extend({
         await page.evaluate(() => void (window.check && (window.check.passes = false)));
       },
       pass: () => page.evaluate(() => window.check.pass()),
+      /** When the check was passed, each time, by the clock of the page. */
+      passed: () => page.evaluate(() => window.check.passed),
       fail: () => page.evaluate(() => window.check.fail()),
     };
     await context.route('https://challenges.cloudflare.com/**', async (route) => {

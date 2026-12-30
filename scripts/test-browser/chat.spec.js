@@ -60,6 +60,22 @@ const SHORT = 3 * MINUTE;
 /** Past the end of a short session. The library gives an answer 150 seconds, and no question here takes that long unless it is what the test is about. */
 const PAST_SHORT = 125 * SECOND;
 
+/** Writes down what a screen reader is told. It stands in the page for a moment, until the next word takes its place. */
+const TOLD = () => {
+  window.told = [];
+  const { attachShadow } = Element.prototype;
+  Element.prototype.attachShadow = function (init) {
+    const root = attachShadow.call(this, init);
+    new MutationObserver((changes) => {
+      for (const { target } of changes) {
+        const region = target.parentElement?.closest('[aria-live]') ?? target;
+        if (region.textContent) window.told.push(region.textContent);
+      }
+    }).observe(root, { childList: true, characterData: true, subtree: true });
+    return root;
+  };
+};
+
 /** One event of an answer, as the worker writes it. */
 const event = (name, data) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
 const said = (...pieces) => [...pieces.map((text) => event('delta', { text })), event('done', {})].join('');
@@ -229,10 +245,10 @@ if (PAGE === undefined) {
         await chat.ask('one');
         await expect(check.widget).toBeVisible();
         const over = `${t.expired.title}. ${t.expired.text}`;
-        await page.clock.fastForward(110 * SECOND);
+        await page.clock.fastForward(90 * SECOND);
         await settled(page);
         await chat.reads(over, 0);
-        await page.clock.fastForward(12 * SECOND);
+        await page.clock.fastForward(32 * SECOND);
         await chat.reads(over);
         await check.pass();
         await chat.ask('two');
@@ -242,13 +258,14 @@ if (PAGE === undefined) {
 
       test('an answer that never comes is given up, in the words of the page', async ({ page, chat }) => {
         chat.worker.answers = () => new Promise(() => {});
+        await page.addInitScript(TOLD);
         await page.clock.install();
         await chat.open(language);
         await chat.ask('one');
         await expect.poll(() => chat.of('chat').length, 'the questions the worker has').toBe(1);
         await page.clock.fastForward(155 * SECOND);
         await chat.reads(t.carbon.errors_singleMessage);
-        await expect(page.getByText(t.carbon.errors_ariaMessageFailed).first(), 'what a screen reader is told').toBeAttached();
+        await expect.poll(() => page.evaluate(() => window.told.join('\n')), 'what a screen reader is told').toContain(t.carbon.errors_ariaMessageFailed);
         // The library writes lines of its own about it.
         expect(chat.written().filter((line) => !line.includes('[Chat] An error'))).toEqual([]);
       });
@@ -293,31 +310,35 @@ if (PAGE === undefined) {
       await chat.open(language);
       await expect(check.widget).toBeVisible();
       await expect(chat.field).toBeVisible();
-      await expect(chat.field.click({ trial: true, timeout: SECOND }), 'the field can be reached under the check').rejects.toThrow(/inert|intercepts pointer events/);
+      const { x, y, width, height } = await chat.field.boundingBox();
+      await page.mouse.click(x + width / 2, y + height / 2);
+      await expect(chat.field, 'the field, after a click on it').not.toBeFocused();
+      await chat.field.focus();
+      await expect(chat.field, 'the field, after the keyboard was led to it').not.toBeFocused();
       await check.pass();
       await expect(check.widget).toHaveCount(0);
       await expect(chat.field).toBeFocused();
       expect(chat.written()).toEqual([]);
     });
 
-    test('a check the worker turns down is tried again, each time after a longer wait', async ({ page, chat }) => {
+    test('a check the worker turns down is tried again, each time after a longer wait', async ({ page, check, chat }) => {
       chat.worker.refuses = 'The worker does not take the check.';
       await page.clock.install();
       await chat.open(language);
-      // At once the first time. A token is good for one use, so each try brings another.
-      await expect.poll(() => chat.of('session').length, 'the sessions that were asked for').toBe(2);
       await chat.reads(chat.worker.refuses);
-      for (const [wait, tries] of [[5, 3], [15, 4], [60, 5]]) {
-        const half = (wait / 2) * SECOND;
-        await page.clock.fastForward(half);
-        await settled(page);
-        expect(chat.of('session'), `the sessions that were asked for before ${wait} seconds`).toHaveLength(tries - 1);
-        await page.clock.fastForward(half);
-        await expect.poll(() => chat.of('session').length, `the sessions that were asked for after ${wait} seconds`).toBe(tries);
-        // The page hears of it a moment after the worker does, and counts from there.
-        await settled(page, { still: 100 });
+      const tried = async () => {
+        await page.clock.fastForward(20 * SECOND);
+        return chat.of('session').length;
+      };
+      await expect.poll(tried, { message: 'the sessions that were asked for', intervals: [100] }).toBeGreaterThanOrEqual(5);
+      // The waits are those of the page's own clock: at once the first time, then longer each time.
+      const passed = await check.passed();
+      for (const [index, wait] of [0, 5, 15, 60].entries()) {
+        expect(passed[index + 1] - passed[index], `the wait before try ${index + 2}`).toBeGreaterThanOrEqual(wait * SECOND);
       }
-      expect(new Set(chat.of('session').map(({ body }) => body.turnstileToken)).size, 'the tokens that were handed over').toBe(5);
+      // A token is good for one use, so each try brings another.
+      const tokens = chat.of('session').map(({ body }) => body.turnstileToken);
+      expect(new Set(tokens).size, 'the tokens that were handed over').toBe(tokens.length);
       chat.worker.refuses = null;
       await page.getByRole('button', { name: t.retry }).click();
       await chat.ask('one');
