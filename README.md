@@ -115,6 +115,22 @@ npm --prefix tools/agentic-data-builder ci
 4. Run `./framework.sh update`. It installs the packages and writes the first
    lock file.
 
+## Deploying
+
+The deploy jobs of the sites and of their workers run on the organization's own
+runner, `deploy-ec2`. The tests and the daily check run on GitHub's runners.
+
+- **It is started by hand:** A push publishes nothing. The deploy workflows are
+  started by hand only, and run the tests first.
+- **The Cloudflare token is read there only:** The tests do not see it. A job ends
+  by deleting it from the disk, also when the job has failed.
+- **Jobs wait in line:** There is one runner, and it runs other jobs of the
+  organization as well. A deploy that is started while it is off waits for it, and
+  fails when it is not back within 24 hours.
+- **Code from outside does not run without approval:** The workflows of a pull
+  request from outside the organization wait for it. Look at what changes in
+  `.github` before you approve: a workflow can name this runner for itself.
+
 ## Licence
 
 AGPL-3.0-or-later. The full text is in [LICENSE](LICENSE).

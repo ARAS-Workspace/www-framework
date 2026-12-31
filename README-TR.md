@@ -112,6 +112,21 @@ npm --prefix tools/agentic-data-builder ci
 4. `./framework.sh update` komutunu çalıştırın. Paketleri kurar ve ilk kilit
    dosyasını yazar.
 
+## Deploy
+
+Sitelerin ve worker'larının deploy işleri organizasyonun kendi runner'ında,
+`deploy-ec2`'de koşar. Testler ve günlük denetim GitHub'ın runner'larındadır.
+
+- **Elle başlar:** Bir push hiçbir şey yayınlamaz. Deploy iş akışları yalnızca
+  elle başlatılır ve önce testleri koşar.
+- **Cloudflare token'ı yalnızca orada okunur:** Testler onu görmez. İş, başarısız
+  olsa bile token'ı diskten silerek biter.
+- **İşler sıraya girer:** Runner tektir ve organizasyonun başka işlerini de koşar.
+  Kapalıyken başlatılan bir deploy onu bekler, 24 saat içinde açılmazsa düşer.
+- **Dışarıdan gelen kod onaysız koşmaz:** Organizasyon dışından bir pull
+  request'in iş akışları onay bekler. Onaylamadan önce `.github` klasöründeki
+  değişikliklere bakın: bir iş akışı kendini bu runner'a yazabilir.
+
 ## Lisans
 
 AGPL-3.0-or-later. Tam metin [LICENSE](LICENSE) dosyasındadır.
